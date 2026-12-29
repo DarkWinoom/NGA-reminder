@@ -417,3 +417,53 @@ def test_watcher_stores_the_resolved_floor_number(tmp_path):
     assert recorded[0]["floor_no"] == 60
     assert recorded[0]["floor_page"] == 4
     store.close()
+
+
+def test_thread_feed_and_read_receipts(client):
+    store = client.app.state.nga.store
+    a, b, c = [store.upsert_subscription(t, u) for t, u in [(11, 1), (11, 2), (12, 1)]]
+    now = int(time.time()) + 10
+    for sub, pid, ts in [(a, 30, now), (b, 20, now), (a, 10, now - 1), (c, 40, now)]:
+        store.record_post(sub.id, _post(pid, ts), notified=True)
+        store.collect_posts(sub.id, [pid])
+
+    url = "/api/notifications?tid=11"
+    head = client.get(url + "&limit=1").json()
+    assert [r["pid"] for r in head] == [30]
+    tail = client.get(url, params={"tid": 11, "before": head[0]["cursor"]}).json()
+    assert [r["pid"] for r in tail] == [20, 10]
+    # Scrolling forward must not skip an intermediate page, even for equal timestamps.
+    params = {"tid": 11, "after": tail[-1]["cursor"], "limit": 1}
+    assert [r["pid"] for r in client.get(url, params=params).json()] == [20]
+    params["limit"] = 2
+    assert [r["pid"] for r in client.get(url, params=params).json()] == [30, 20]
+    assert [r["pid"] for r in client.get("/api/notifications").json()] == [40, 10, 20, 30]
+
+    data = {"pids": [30, 40, 30]}
+    assert client.post("/api/threads/11/read", json=data).json() == {"marked": 1}
+    assert client.post("/api/threads/11/read", json=data).json() == {"marked": 0}
+    subs = client.get("/api/subscriptions?conversations=true").json()
+    assert all(s["unread"] == 1 for s in subs)
+    assert next(s for s in subs if s["id"] == a.id)["pid"] == 30
+    assert client.get(url).json()[0]["read_at"]
+
+
+def test_thread_settings_validate_owner_and_clear_on_delete(client):
+    store = client.app.state.nga.store
+    a = store.upsert_subscription(11, 1)
+    b = store.upsert_subscription(11, 2)
+    c = store.upsert_subscription(12, 1)
+    url = "/api/threads/11"
+    assert client.patch(url, json={"owner_id": c.id}).status_code == 404
+    assert client.patch(url, json={"artwork": 5}).status_code == 422
+    assert client.patch(url, json={"label": "交流", "artwork": 2}).is_success
+    assert client.patch(url, json={"owner_id": a.id}).is_success
+    details = store.thread_details()
+    assert details[b.id]["owner_id"] == a.id
+    assert details[c.id]["owner_id"] is None
+    store.delete_subscription(a.id)
+    assert store.thread_details()[b.id]["owner_id"] is None
+    assert store.thread_details()[b.id]["label"] == "交流"
+    store.delete_subscription(b.id)
+    new = store.upsert_subscription(11, 1)
+    assert store.thread_details()[new.id]["label"] is None

@@ -35,6 +35,13 @@ CREATE TABLE IF NOT EXISTS subscription (
     UNIQUE (tid, author_uid)
 );
 
+CREATE TABLE IF NOT EXISTS thread_view (
+    tid INTEGER PRIMARY KEY,
+    owner_id INTEGER REFERENCES subscription(id) ON DELETE SET NULL,
+    label TEXT NOT NULL DEFAULT '',
+    artwork INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS seen_post (
     subscription_id INTEGER NOT NULL,
     pid             INTEGER NOT NULL,
@@ -297,6 +304,7 @@ class Store:
         conn = self._connect()
         with conn:
             cur = conn.execute("DELETE FROM subscription WHERE id = ?", (sub_id,))
+            conn.execute("DELETE FROM thread_view WHERE tid NOT IN (SELECT tid FROM subscription)")
             conn.execute("DELETE FROM seen_post WHERE subscription_id = ?", (sub_id,))
             conn.execute("DELETE FROM notification_log WHERE subscription_id = ?", (sub_id,))
         return cur.rowcount > 0
@@ -469,6 +477,56 @@ class Store:
         rows = conn.execute(sql, args).fetchall()
         return [dict(r) for r in rows]
 
+    def thread_details(self) -> dict[int, dict]:
+        """Latest visible preview and preferences for every subscription in one query."""
+        bound = _since_epoch(self.get_view_since())
+        rows = self._connect().execute(
+            """
+            SELECT s.id, v.owner_id, v.label, v.artwork, p.pid, p.ts, p.delivered,
+                   substr(p.content, 1, 300) AS preview
+              FROM subscription s
+              LEFT JOIN thread_view v ON v.tid = s.tid
+              LEFT JOIN seen_post p ON p.rowid = (
+                  SELECT rowid FROM seen_post
+                   WHERE subscription_id = s.id AND notified = 1 AND collected = 1
+                     AND ts >= ?
+                   ORDER BY ts DESC, pid DESC LIMIT 1
+              )
+            """,
+            (bound or 0,),
+        )
+        return {row["id"]: dict(row) for row in rows}
+
+    def update_thread_view(self, tid: int, fields: dict) -> bool:
+        conn = self._connect()
+        with conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO thread_view(tid) SELECT tid FROM subscription WHERE tid=?",
+                (tid,),
+            )
+            owner = fields.get("owner_id")
+            if owner is not None and not conn.execute(
+                "SELECT 1 FROM subscription WHERE id=? AND tid=?", (owner, tid)
+            ).fetchone():
+                return False
+            for key in ("owner_id", "label", "artwork"):
+                if key in fields:
+                    conn.execute(f"UPDATE thread_view SET {key}=? WHERE tid=?", (fields[key], tid))
+            row = conn.execute("SELECT 1 FROM thread_view WHERE tid=?", (tid,)).fetchone()
+            return row is not None
+
+    def read_visible(self, tid: int, pids: list[int]) -> int:
+        conn = self._connect()
+        with conn:
+            cur = conn.execute(
+                f"""UPDATE seen_post SET read_at=?
+                    WHERE subscription_id IN (SELECT id FROM subscription WHERE tid=?)
+                    AND notified=1 AND collected=1 AND read_at IS NULL
+                    AND pid IN ({",".join("?" for _ in pids)})""",
+                (_now(), tid, *pids),
+            )
+        return cur.rowcount
+
     def list_feed(
         self,
         limit: int = 200,
@@ -477,6 +535,7 @@ class Store:
         after: str = "",
         before: str = "",
         subscription_id: int | None = None,
+        tid: int | None = None,
     ) -> list[dict]:
         """The notification feed: one entry per collected floor.
 
@@ -496,7 +555,7 @@ class Store:
         sql = """
             SELECT p.pid, p.subscription_id, p.lou, p.floor_no, p.floor_page,
                    p.ts, p.content, p.quote_text,
-                   p.delivered, p.created_at,
+                   p.delivered, p.created_at, p.read_at,
                    s.tid, s.author_uid, s.author_name, s.title, s.alias, s.color
             FROM seen_post p
             LEFT JOIN subscription s ON s.id = p.subscription_id
@@ -510,20 +569,27 @@ class Store:
         if subscription_id is not None:
             sql += " AND p.subscription_id = ?"
             args.append(subscription_id)
-        if after:
-            stamp, pid = _parse_cursor(after)
-            if stamp:
-                sql += " AND (p.created_at > ? OR (p.created_at = ? AND p.pid > ?))"
-                args.extend([stamp, stamp, pid])
-        if before:
-            stamp, pid = _parse_cursor(before)
-            if stamp:
-                sql += " AND (p.created_at < ? OR (p.created_at = ? AND p.pid < ?))"
-                args.extend([stamp, stamp, pid])
-        sql += " ORDER BY p.created_at DESC, p.pid DESC LIMIT ?"
+        # A thread follows posting order even if authors were polled out of order.
+        order = "p.created_at" if tid is None else "p.ts"
+        if tid is not None:
+            sql += " AND s.tid = ?"
+            args.append(tid)
+        for cursor, op in ((after, ">"), (before, "<")):
+            if cursor:
+                stamp, pid = _parse_cursor(cursor)
+                if stamp:
+                    sql += f" AND ({order}, p.pid) {op} (?, ?)"
+                    args.extend([stamp, pid])
+        # When scrolling back toward the present, take the nearest newer page,
+        # then restore the newest-first order expected by the client.
+        forward = tid is not None and bool(after)
+        direction = "ASC" if forward else "DESC"
+        sql += f" ORDER BY {order} {direction}, p.pid {direction} LIMIT ?"
         args.append(limit)
         conn = self._connect()
         rows = conn.execute(sql, args).fetchall()
+        if forward:
+            rows.reverse()
         return [dict(r) for r in rows]
 
     def set_post_floor(
@@ -748,6 +814,7 @@ class Store:
         with conn:
             conn.execute("DELETE FROM seen_post")
             conn.execute("DELETE FROM notification_log")
+            conn.execute("DELETE FROM thread_view")
             conn.execute("DELETE FROM subscription")
             conn.execute("DELETE FROM kv")
         return self.reset_view()

@@ -7,6 +7,7 @@
 <title>NGA 提醒助手</title>
 <link rel="stylesheet" href="/static/vendor/air-datepicker.min.css">
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/conversations.css">
 <script>
   // 主题提前落地，避免刷新瞬间闪一下白。
   (function () {
@@ -34,6 +35,25 @@
       <span class="brand-name">NGA 提醒助手</span>
       <span class="brand-sub">一键订阅 · 更新通知</span>
     </span>
+  </div>
+
+  <div class="modes">
+    <div class="mode-tabs">
+      <button data-i="chat" id="mode-chat">主题会话</button>
+      <button data-i="list" id="mode-list">订阅列表</button>
+    </div>
+    <button id="mode-help" aria-label="模式帮助" title="两种模式有什么区别？" aria-haspopup="dialog">
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+      >
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.5 12 14M12 17v.1" />
+      </svg>
+    </button>
   </div>
 
   <div class="status" id="status">
@@ -102,6 +122,7 @@
       <h2>订阅</h2>
     </div>
 
+    <nav id="topics" aria-label="主题会话" hidden></nav>
     <nav class="subs" id="subs" aria-label="订阅列表">
       <div class="sub-item active" id="sub-all" role="button" tabindex="0">
         <span class="sub-dot all"></span>
@@ -126,11 +147,15 @@
   <!-- ---------- 右侧：通知流 ---------- -->
   <main class="main">
     <header class="main-head">
+      <button id="thread-back" aria-label="返回主题列表" hidden></button>
       <div class="main-head-title">
         <h1 id="feed-title">全部通知</h1>
         <span class="muted" id="feed-sub"></span>
       </div>
       <div class="main-head-actions">
+        <a id="thread-link" target="_blank" rel="noreferrer" hidden>原帖 ↗</a>
+        <button id="thread-owner" hidden></button>
+        <button id="thread-settings" title="管理主题和订阅" aria-label="管理主题和订阅" hidden></button>
         <span class="muted" id="feed-count"></span>
       </div>
     </header>
@@ -161,6 +186,7 @@
         <button class="btn small" id="notify-browser-enable" type="button">启用浏览器通知</button>
       </div>
 
+      <button id="earlier" hidden>加载更早的回复</button>
       <div class="feed" id="feed"></div>
 
       <div class="feed-more" id="feed-more" hidden></div>
@@ -173,6 +199,8 @@
         <p class="empty-desc">用户新的回复将会出现在这里</p>
       </div>
     </div>
+    <button id="jump-new" hidden></button>
+    <footer id="thread-foot" hidden>仅展示已订阅用户的回复，点击楼层可查看原帖</footer>
   </main>
 </div>
 
@@ -506,6 +534,93 @@
 
 <script src="/static/vendor/air-datepicker.min.js"></script>
 <script src="/static/vendor/air-datepicker.zh-CN.js"></script>
+<dialog id="mode-guide" aria-labelledby="mode-question">
+  <div class="head">
+    <h2 id="mode-question">哪种模式更适合你？</h2>
+    <button aria-label="关闭" data-dismiss autofocus>
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+      >
+        <path d="M5 5l14 14M19 5 5 19" />
+      </svg>
+    </button>
+  </div>
+  <p id="reason" hidden></p>
+  <div class="options">
+    <div class="option">
+      <div aria-hidden="true" class="demo">
+        <div class="window">
+          <div class="rail">
+            <div data-art="0">游戏开发</div>
+            <div data-art="1">团本攻略</div>
+            <div data-art="3">周末摄影</div>
+          </div>
+          <div class="pane">
+            <div class="cap">游戏开发交流帖</div>
+            <div class="line" data-user="1"><span>旧存档还能用吗？</span></div>
+            <div class="line reply" data-user="0"><span>可以，会自动备份。</span></div>
+            <div class="line" data-user="2"><span>试过了，进度还在！</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="copy">
+        <h3 data-symbol="chat">主题会话</h3>
+        <p>同一帖里常订阅多人，适合按帖看对话。</p>
+        <button></button>
+      </div>
+    </div>
+    <div class="option">
+      <div aria-hidden="true" class="demo alt">
+        <div class="window">
+          <div class="rail">
+            <div data-symbol="list">全部通知</div>
+            <div data-user="1">青岚</div>
+            <div data-user="0">松风</div>
+            <div data-user="2">远川</div>
+          </div>
+          <div class="pane">
+            <div class="cap">全部通知</div>
+            <div class="demo-notice" data-user="1">
+              <div>
+                <b>
+                  青岚
+                  <em>周末摄影</em>
+                </b>
+                今天拍到了日落。
+              </div>
+            </div>
+            <div class="demo-notice" data-user="0">
+              <div>
+                <b>
+                  松风
+                  <em>游戏开发</em>
+                </b>
+                可以，会自动备份。
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="copy">
+        <h3 data-symbol="list">订阅列表</h3>
+        <p>订阅比较零散，适合跨帖看最新回复。</p>
+        <button></button>
+      </div>
+    </div>
+  </div>
+</dialog>
+<dialog id="thread-dialog" aria-labelledby="thread-heading">
+  <div class="head">
+    <h2 id="thread-heading"></h2>
+    <button data-dismiss aria-label="关闭">×</button>
+  </div>
+  <div id="thread-options"></div>
+</dialog>
+<script src="/static/conversations.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

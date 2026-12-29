@@ -113,6 +113,16 @@ class ViewSinceBody(BaseModel):
     view_since: str = Field(default="", description="订阅时间：只收录这个时间之后的新回复")
 
 
+class ThreadViewBody(BaseModel):
+    owner_id: int | None = Field(default=None, gt=0, lt=2**63)
+    label: str = Field(default="", max_length=80)
+    artwork: int = Field(default=0, ge=0, le=4)
+
+
+class VisiblePosts(BaseModel):
+    pids: list[Annotated[int, Field(gt=0, lt=2**63)]] = Field(min_length=1, max_length=200)
+
+
 class ExportBody(BaseModel):
     subscription_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1)]] = Field(min_length=1)
     format: Literal["json", "xlsx"]
@@ -341,12 +351,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # -- subscriptions --------------------------------------------------
 
     @app.get("/api/subscriptions")
-    def list_subscriptions() -> list[dict]:
+    def list_subscriptions(conversations: bool = False) -> list[dict]:
         unread = _store().unread_counts()
+        details = _store().thread_details() if conversations else {}
+        for item in details.values():
+            item["preview"] = to_display_text(item["preview"] or "")[:100]
         return [
-            {**sub.to_dict(), "unread": unread.get(sub.id, 0)}
+            {**sub.to_dict(), "unread": unread.get(sub.id, 0), **details.get(sub.id, {})}
             for sub in _store().list_subscriptions()
         ]
+
+    @app.patch("/api/threads/{tid}")
+    def update_thread(tid: int, body: ThreadViewBody) -> dict:
+        if not _store().update_thread_view(tid, body.model_dump(exclude_unset=True)):
+            raise HTTPException(status_code=404, detail="主题或所选订阅不存在")
+        return {"ok": True}
+
+    @app.post("/api/threads/{tid}/read")
+    def read_thread(tid: int, body: VisiblePosts) -> dict:
+        return {"marked": _store().read_visible(tid, body.pids)}
 
     @app.post("/api/subscriptions/export")
     def export_subscriptions(body: ExportBody) -> Response:
@@ -636,6 +659,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         after: str = "",
         before: str = "",
         subscription_id: int | None = None,
+        tid: int | None = None,
     ) -> list[dict]:
         """The notification feed: one entry per alerted floor.
 
@@ -653,6 +677,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             after=after,
             before=before,
             subscription_id=subscription_id,
+            tid=tid,
         )
         for item in feed:
             item["content"] = to_display_text(item.get("content") or "")
@@ -660,7 +685,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 item.get("tid"), item.get("pid"), item.get("floor_page")
             )
             # 游标由服务端生成：客户端原样带回来，不用自己拼时间戳。
-            item["cursor"] = f"{item.get('created_at') or ''}|{item.get('pid') or 0}"
+            if tid is None:
+                item.pop("read_at", None)
+            stamp = item["ts"] if tid is not None else item["created_at"]
+            item["cursor"] = f"{stamp}|{item['pid']}"
         # 老通知还没有楼号——顺手在后台补一批，用户下一轮刷新就能看到。
         missing = [item for item in feed if not item.get("floor_no")]
         if missing and state.client.has_credentials:

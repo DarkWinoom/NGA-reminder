@@ -273,6 +273,8 @@ const state = {
  * 不用再打一遍同样的请求；没成功就别信 state（那可能只是空壳）。
  */
 let bootReady = false;
+const FEED_PAGE = 30;
+const conversations = createConversations();
 
 async function refreshStatus() {
   try {
@@ -971,8 +973,8 @@ async function applyViewSince(value) {
     state.viewSince = r.view_since;
     input.dataset.dirty = "";
     syncTimeInput(r.view_since);
-    await loadFeedHead(true);
     await loadSubs();
+    await loadFeedHead(true);
     if (r.resume_at) {
       // 选的是将来的时间：抓取冻结到那一刻，到点自己开始。
       toast(`已暂停到 ${toLocalInput(r.resume_at)}，到点自动开始`, "ok");
@@ -1004,14 +1006,19 @@ async function applyViewSince(value) {
 /** 订阅列表的指纹。内容没变就不重画列表。 */
 let subsSignature = "";
 
+let subRevision = 0;
 async function loadSubs() {
+  const revision = ++subRevision;
   let subs;
   try {
-    subs = await api("/api/subscriptions");
+    const query = conversations.active ? "?conversations=true" : "";
+    subs = await api("/api/subscriptions" + query);
+    if (revision !== subRevision) return false;
   } catch (err) {
     toast(err.message, "bad");
     return false;
   }
+  if (conversations.active) conversations.notifyOthers(subs);
   state.subs = subs;
   // 每 15 秒的刷新如果每次都重画列表，会把正开着的「⋯ 菜单」和滚动位置一起冲掉。
   // 列表没变就别动它。
@@ -1023,6 +1030,7 @@ async function loadSubs() {
 }
 
 function renderSubs() {
+  if (conversations.active) return conversations.sidebar();
   const box = $("subs");
   // 保留「全部通知」这一行，重建其余订阅
   const all = $("sub-all");
@@ -1169,9 +1177,6 @@ async function deleteSub(sub) {
 
 /* -------------------------------------------------------------- 通知流 */
 
-/** 一次取多少条。滚到底部再接下一页。 */
-const FEED_PAGE = 30;
-
 /** 条目的游标。服务端给的「收录时间|pid」，原样带回去就能接着翻。 */
 function feedCursor(item) {
   return item.cursor || "";
@@ -1196,6 +1201,7 @@ function feedParams(extra) {
  * 而已经显示过的那几条能被更新过（比如后台刚补上的楼号）。
  */
 async function loadFeedHead(reset = false) {
+  if (conversations.active) return conversations.load(reset ? "open" : "refresh");
   if (state.feedLoading && !reset) return;
   const revision = ++state.feedRevision;
   state.feedLoading = true;
@@ -1477,6 +1483,7 @@ async function openDrawer(sub) {
     body.appendChild(floor);
   }
 
+  if (conversations.active) return;
   await post(`/api/subscriptions/${sub.id}/read`).catch(() => {});
   loadSubs();
 }
@@ -2001,6 +2008,7 @@ function wire() {
     "scroll",
     () => {
       if (!state.feedHasMore || state.feedLoading) return;
+      if (conversations.active) return;
       const gap = mainBody.scrollHeight - mainBody.scrollTop - mainBody.clientHeight;
       if (gap > 240) return;
       loadFeedMore();
@@ -2219,6 +2227,7 @@ function wire() {
   });
 
   document.addEventListener("keydown", (e) => {
+    if (document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
       closeAllMenus();
       const open = document.querySelector(".modal-root:not([hidden])");
@@ -2257,11 +2266,13 @@ async function tick() {
 
 applyTheme(currentTheme());
 wire();
+conversations.init();
 syncBrowserNotifyUi();
 
 // 首轮：状态和订阅先走（引导页马上要答案），通知流同时拉——不必排在后面等。
 const boot = loadCore();
-loadFeedHead(false).catch(() => {});
+if (conversations.active) boot.then(() => loadFeedHead(true));
+else loadFeedHead(false).catch(() => {});
 setInterval(tick, 15000);
 
 // 新用户（没账号也没订阅）直接落到引导页；?guide=init 强制唤起。
