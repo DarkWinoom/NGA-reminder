@@ -1431,8 +1431,9 @@ function feedCard(n, isLatest = false) {
 
 /* -------------------------------------------------------------- 抽屉 */
 
+let drawerRevision = 0;
 async function openDrawer(sub) {
-  $("drawer").hidden = false;
+  const revision = ++drawerRevision;
   document.body.style.overflow = "hidden";
   $("drawer-title").textContent = sub.title || `主题 ${sub.tid}`;
   $("drawer-sub").textContent =
@@ -1441,10 +1442,13 @@ async function openDrawer(sub) {
   body.innerHTML = "";
   body.appendChild(el("p", "muted", "加载中…"));
 
+  $("drawer").showModal();
   let posts = [];
   try {
     posts = await api(`/api/subscriptions/${sub.id}/posts`);
+    if (revision !== drawerRevision) return;
   } catch (err) {
+    if (revision !== drawerRevision) return;
     body.innerHTML = "";
     body.appendChild(el("p", "inline-msg bad", err.message));
     return;
@@ -1489,7 +1493,8 @@ async function openDrawer(sub) {
 }
 
 function closeDrawer() {
-  $("drawer").hidden = true;
+  drawerRevision++;
+  $("drawer").close();
   if (!document.querySelector(".modal-root:not([hidden])")) {
     document.body.style.overflow = "";
   }
@@ -1522,14 +1527,18 @@ let guidePickedColor = "";
 function renderSwatches(boxId, current, onPick) {
   const box = $(boxId);
   box.innerHTML = "";
-  for (const c of COLORS) {
+  // 主题会话设置的颜色也要能在订阅列表中显示为已选。
+  const choices = current && !COLORS.some((c) => c.v === current)
+    ? [...COLORS, { v: current, name: "当前颜色" }]
+    : COLORS;
+  for (const c of choices) {
     const b = el("button", `swatch${c.v ? "" : " none"}`);
     b.type = "button";
     b.setAttribute("role", "radio");
     b.setAttribute("aria-checked", c.v === current ? "true" : "false");
     b.setAttribute("aria-label", c.name);
     b.title = c.name;
-    if (c.v) b.style.background = c.v;
+    if (c.v) b.style.backgroundColor = c.v;
     else b.appendChild(icon(ICON_BAD));
     b.onclick = () => onPick(c.v);
     box.appendChild(b);
@@ -2216,6 +2225,10 @@ function wire() {
   document.querySelectorAll("[data-close]").forEach((n) => {
     n.onclick = () => closeModal(n.closest(".modal-root").id);
   });
+  $("drawer").oncancel = (e) => {
+    e.preventDefault();
+    closeDrawer();
+  };
   document.querySelectorAll("[data-close-drawer]").forEach((n) => {
     n.onclick = closeDrawer;
   });
@@ -2232,7 +2245,6 @@ function wire() {
       closeAllMenus();
       const open = document.querySelector(".modal-root:not([hidden])");
       if (open) closeModal(open.id);
-      else if (!$("drawer").hidden) closeDrawer();
       // 引导页只在「强制唤起」（?guide=init）时允许 Esc 关掉——
       // 正常的新用户流程里不该被随手关掉。
       else if (!$("guide").hidden && guideForced) {

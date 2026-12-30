@@ -4,7 +4,7 @@
   & {
     background: var(--paper);
     color: var(--ink);
-    padding: 26px 28px 28px;
+    padding: 20px 24px 24px;
     border: 1px solid var(--line);
     border-radius: 18px;
     width: min(808px, 94vw);
@@ -22,21 +22,24 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 20px;
+    margin-bottom: 18px;
   }
   .head h2 {
-    font-size: 20px;
+    font-size: 19px;
     margin: 0;
   }
   .head button {
     color: var(--mut);
-    padding: 6px;
+    padding: 0;
+    margin-right: -6px;
+    width: 32px;
+    height: 32px;
   }
 
   .options {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 18px;
+    gap: 22px;
   }
   .option {
     border: 1px solid var(--line);
@@ -189,7 +192,7 @@
     }
     & {
       width: min(404px, 96vw);
-      padding: 16px;
+      padding: 15px 16px 18px;
     }
     .head {
       margin-bottom: 12px;
@@ -344,7 +347,7 @@ body {
   border-radius: 10px;
 }
 .modes button,
-dialog button,
+dialog:where(:not(.drawer-root)) button,
 .chat-view :is(.main-head, #topics) button,
 #earlier,
 #jump-new {
@@ -363,7 +366,7 @@ dialog button,
   line-height: 1.55;
 }
 .modes svg,
-dialog svg,
+dialog:where(:not(.drawer-root)) svg,
 .main-head button svg {
   width: 18px;
   height: 18px;
@@ -380,30 +383,30 @@ dialog svg,
   padding-inline: 7px;
 }
 .modes button:hover,
-dialog button:hover,
+dialog:where(:not(.drawer-root)) button:hover,
 .chat-view .main-head button:hover,
 #earlier:hover {
   background: var(--soft);
   color: var(--ac);
 }
-dialog {
+dialog:where(:not(.drawer-root)) {
   line-height: 1.55;
   font-size: 14px;
 }
-dialog :is(h2, h3, p) {
+dialog:where(:not(.drawer-root)) :is(h2, h3, p) {
   margin: 0;
 }
-dialog button.primary,
+dialog:where(:not(.drawer-root)) button.primary,
 .chat-view .sidebar-foot button,
 #jump-new {
   background: var(--me);
   color: white;
 }
-dialog button.primary:hover,
+dialog:where(:not(.drawer-root)) button.primary:hover,
 .chat-view .sidebar-foot button:hover {
   filter: brightness(1.1);
 }
-dialog .thumb,
+dialog:where(:not(.drawer-root)) .thumb,
 #topics .thumb {
   stroke: none;
 }
@@ -418,88 +421,37 @@ dialog .thumb,
   font-weight: 600;
   flex: none;
 }
-#thread-dialog {
-  width: min(430px, 94vw);
+
+/* Keep logo rasterization stable when the chat layout changes compositing layers. */
+.brand,
+.brand-mark {
+  transform: translateZ(0);
 }
-#thread-dialog .head button {
-  font-size: 22px;
-  line-height: 1;
+.topbar {
+  isolation: isolate;
+  transform: translateZ(0);
+  background: #f6f5ff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
-#thread-options p {
-  color: var(--mut);
-  margin: 10px 0;
+[data-theme="dark"] .topbar {
+  background: #403877;
 }
-.owner-choice {
-  width: 100%;
-  justify-content: start;
-  overflow-wrap: anywhere;
-}
-.owner-choice .avatar {
-  width: 31px;
-  height: 31px;
-  font-size: 14px;
-}
-.owner-choice svg {
-  margin-left: auto;
-  color: var(--ac);
-}
-.thread-label {
-  background: var(--canvas);
-  border: 1px solid var(--line);
-  color: inherit;
-  width: 100%;
-  padding: 10px;
-  border-radius: 8px;
-  font: inherit;
-  margin-top: 6px;
-}
-.art-choices,
-.manage-user {
+.art-choices {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin: 10px 0;
-}
-.art-choices button,
-.manage-user button {
-  padding: 4px;
 }
 .art-choices button[aria-pressed="true"] {
   box-shadow: 0 0 0 2px var(--ac);
 }
-.art-choices svg {
-  height: 34px;
-  width: 34px;
-  border-radius: 6px;
-}
-.manage-user strong {
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-.manage-user button:last-child {
-  color: #dd526c;
-}
-body.chat-view {
-  background: var(--canvas);
-}
-.chat-view :is(.topbar, .sidebar, .main-head, #thread-foot) {
+.chat-view :is(.sidebar, .main-head, #thread-foot) {
   background: var(--paper);
   color: var(--ink);
   border-color: var(--line);
 }
-.chat-view .topbar {
-  --text: var(--ink);
-  --text-2: var(--mut);
-  --muted: var(--mut);
-  --glass-line: var(--line);
-}
-.chat-view .brand-sub {
-  display: none;
-}
-.chat-view .brand-name {
-  font-size: 17px;
-}
 .chat-view .shell {
+  background: var(--canvas);
+
   display: grid;
   grid-template-columns: clamp(264px, 24vw, 340px) minmax(0, 1fr);
   grid-template-rows: 1fr;
@@ -629,25 +581,6 @@ body.chat-view {
 .chat-view #feed-sub {
   font-size: 12px;
   color: var(--mut);
-}
-.chat-view .main-head-actions {
-  gap: 6px;
-}
-#thread-link {
-  color: var(--mut);
-  margin-right: 10px;
-}
-.chat-view .main-head #thread-owner {
-  display: block;
-  max-width: 180px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  background: var(--soft);
-  color: var(--ac);
-}
-#thread-owner:after {
-  content: " ▾";
 }
 .chat-view .main-body {
   padding: 18px 28px;
@@ -837,12 +770,6 @@ body.chat-view {
   .chat-view .main-head-title h1 {
     font-size: 15px;
   }
-  .chat-view .main-head #thread-owner {
-    max-width: 105px;
-  }
-  #thread-link {
-    display: none;
-  }
   .chat-view .main-body {
     padding: 14px 12px;
   }
@@ -909,19 +836,525 @@ body.chat-view {
 .chat-view .sidebar-foot .side-add {
   color: white;
 }
-#thread-options .owner-choice {
-  justify-content: start;
-  gap: 10px;
-}
-#thread-options .owner-choice:has(svg) {
-  color: var(--ac);
-  background: var(--soft);
-}
-#thread-options .primary {
-  width: 100%;
-}
 @media (max-width: 960px) {
   body:not(.chat-view) .shell {
     grid-template-rows: auto minmax(0, 1fr);
+  }
+}
+
+/* Conversation titles and management dialogs */
+body .modes {
+  gap: 8px;
+  margin: 0 4px;
+}
+.modes .mode-tabs {
+  gap: 4px;
+}
+.modes #mode-help {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 9px;
+}
+body .mode-tabs button {
+  min-width: 98px;
+}
+.title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.chat-view .main-head #thread-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--mut);
+  padding: 4px 7px;
+  margin: 0;
+  font-size: 12px;
+  flex: none;
+  border-radius: 6px;
+}
+.chat-view .main-head #thread-link:hover {
+  background: var(--soft);
+  color: var(--ac);
+  text-decoration: none;
+}
+.chat-view .main-head-actions {
+  gap: 10px;
+}
+.chat-view .main-head :is(#thread-users, #thread-settings) {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  max-width: none;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.chat-view .main-head :is(#thread-users, #thread-settings):hover {
+  border-color: var(--ac);
+  background: var(--soft);
+  color: var(--ac);
+}
+.main-head-actions strong {
+  font-weight: 500;
+}
+.main-head-actions .leader {
+  border-left: 1px solid var(--line);
+  padding-left: 9px;
+  max-width: 132px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ac);
+  font-size: 12px;
+}
+.chat-msg .avatar {
+  border: 0;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
+  transition: box-shadow 0.15s;
+}
+.chat-msg .avatar:hover,
+.chat-msg .avatar:focus-visible {
+  box-shadow:
+    0 0 0 3px var(--paper),
+    0 0 0 5px var(--ac);
+}
+body #mode-guide #reason {
+  margin: -10px 0 20px;
+}
+dialog#thread-dialog {
+  width: min(460px, 94vw);
+}
+dialog#thread-dialog.people {
+  width: min(548px, 94vw);
+}
+#thread-options .context {
+  margin: -14px 0 19px;
+  color: var(--mut);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#thread-options button {
+  font-size: 13px;
+  transition: background 0.12s;
+}
+#thread-options .primary {
+  width: auto;
+  min-width: 92px;
+  padding: 0 15px;
+  height: 38px;
+  flex: none;
+  background: var(--me);
+  color: white;
+  font-weight: 600;
+}
+#thread-options .primary:hover {
+  filter: brightness(1.08);
+}
+#thread-options .secondary {
+  padding: 0 18px;
+  height: 38px;
+}
+#thread-options .v-input {
+  display: block;
+  padding: 0 12px;
+  margin: 0;
+  height: 40px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--ink);
+  border-radius: 8px;
+  outline: 0;
+  font: inherit;
+  font-size: 14px;
+  min-width: 0;
+  width: 100%;
+  font-weight: 400;
+}
+#thread-options .v-input::placeholder {
+  color: var(--mut);
+}
+#thread-options .v-input:focus {
+  border-color: var(--ac);
+  box-shadow: 0 0 0 3px var(--soft);
+  background: var(--paper);
+}
+.add-user,
+.members-title,
+.member-line,
+.palette,
+.edit-actions,
+.quick-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#thread-options .hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+  color: var(--mut);
+  font-size: 12px;
+}
+.hint i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+#thread-feedback {
+  font-size: 13px;
+  margin-top: 12px;
+  color: var(--mut);
+  overflow-wrap: anywhere;
+}
+#thread-options .hint:has(+ #thread-feedback:not([hidden])) {
+  display: none;
+}
+#thread-options #thread-feedback {
+  margin-top: 9px;
+  font-size: 12px;
+}
+#thread-feedback.bad {
+  color: var(--bad);
+}
+#thread-options[aria-busy] {
+  pointer-events: none;
+}
+#thread-options form:not(.edit-card) {
+  margin: 0;
+}
+.members-title {
+  justify-content: space-between;
+  margin: 22px 0 10px;
+  font-size: 14px;
+}
+.members-title span {
+  font-size: 12px;
+  color: var(--mut);
+}
+.people-list {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  margin: 0 -6px;
+  padding: 2px 6px;
+}
+.member {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 11px 12px;
+}
+.member + .member {
+  margin-top: 9px;
+}
+.member-line {
+  gap: 9px;
+}
+.member-line .avatar {
+  width: 37px;
+  height: 37px;
+  font-size: 15px;
+}
+.who {
+  min-width: 0;
+  flex: 1;
+}
+.who strong,
+.who small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.who strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.who small {
+  color: var(--mut);
+  font-size: 11.5px;
+}
+#thread-options .member-line button {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+#thread-options .member-line button svg {
+  width: 16px;
+  height: 16px;
+}
+#thread-options button.crowned {
+  background: var(--soft);
+  color: var(--ac);
+  padding: 0 12px;
+}
+#thread-options button.crowned:hover {
+  box-shadow: inset 0 0 0 1px var(--ac);
+}
+#thread-options .more svg {
+  stroke-width: 3.6;
+}
+.member.editing {
+  border-color: var(--ac);
+  background: color-mix(in srgb, var(--soft) 29%, var(--paper));
+}
+.member.editing .pencil {
+  background: var(--soft);
+  color: var(--ac);
+}
+.editing .edit-card {
+  margin: 11px 2px 3px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+.nickname,
+.color-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+#thread-options .nickname .v-input,
+.quick-name {
+  margin-top: 8px;
+}
+#thread-options .quick-name .v-input {
+  margin: 0;
+}
+.color-label {
+  margin: 16px 0 8px;
+}
+#thread-options .palette {
+  gap: 14px;
+  padding: 5px 4px;
+  flex-wrap: wrap;
+}
+#thread-options button.tone {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  color: white;
+}
+#thread-options button.tone:hover {
+  box-shadow: 0 0 0 3px var(--line);
+}
+#thread-options button.tone[aria-pressed="true"] {
+  outline: 2px solid var(--ac);
+  outline-offset: 2px;
+}
+#thread-options .tone svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.7;
+}
+.edit-actions {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+.member-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 146px;
+  padding: 5px;
+  background: var(--paper);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow:
+    0 6px 24px #10142c24,
+    0 2px 6px #10142c0d;
+}
+#thread-options .member-menu button {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 12px;
+  color: inherit;
+  border-radius: 6px;
+}
+#thread-options .member-menu .danger {
+  color: var(--bad);
+}
+.member-menu span {
+  display: block;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+#thread-options .member:has(:popover-open) .more {
+  background: var(--soft);
+  color: var(--ac);
+}
+.topic .art-choices {
+  gap: 10px;
+  justify-content: space-between;
+  padding: 2px;
+  margin-bottom: 22px;
+}
+#thread-options .art-choices button {
+  padding: 5px;
+  border-radius: 12px;
+}
+#thread-options .art-choices svg {
+  width: clamp(34px, 11vw, 54px);
+  height: auto;
+  border-radius: 9px;
+}
+#thread-dialog.topic #thread-options form > .primary {
+  width: 100%;
+  height: 40px;
+}
+@media (max-width: 1060px) {
+  .main-head-actions .leader {
+    display: none;
+  }
+}
+@media (max-width: 910px) {
+  .chat-view .main-head :is(#thread-users, #thread-settings) {
+    padding: 0 7px;
+  }
+  .main-head-actions strong {
+    font-size: 12px;
+  }
+  .chat-view .main-head-actions {
+    gap: 5px;
+  }
+  .main-head-actions button svg {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .chat-view .main-head {
+    height: auto;
+    min-height: 86px;
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 3px 7px;
+    padding: 8px 12px;
+  }
+  .chat-view .main-head-title {
+    display: contents;
+  }
+  .title-wrap {
+    grid-column: 2;
+    grid-row: 1;
+    gap: 3px;
+  }
+  .chat-view .main-head #thread-back {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .chat-view #feed-sub {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: center;
+    white-space: nowrap;
+    font-size: 11px;
+  }
+  .chat-view .main-head-actions {
+    grid-column: 2;
+    grid-row: 2;
+    gap: 7px;
+  }
+  .chat-view .main-head :is(#thread-users, #thread-settings) {
+    height: 30px;
+    font-size: 12px;
+  }
+  body .mode-tabs button {
+    min-width: 0;
+  }
+  body .modes {
+    gap: 5px;
+    margin: 0;
+  }
+  :is(#mode-guide, #thread-dialog) {
+    padding: 15px 16px 18px;
+  }
+  body #mode-guide .options {
+    gap: 12px;
+  }
+  .member {
+    padding: 9px;
+  }
+  .member-line {
+    gap: 4px;
+  }
+  .member-line .avatar {
+    width: 30px;
+    height: 30px;
+    margin-right: 3px;
+  }
+  #thread-options .member-line button {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  #thread-options .member-line .set-owner svg {
+    display: none;
+  }
+  #thread-options .palette {
+    gap: clamp(7px, 2.5vw, 12px);
+  }
+  #thread-options button.tone {
+    width: clamp(20px, 6vw, 26px);
+    height: clamp(20px, 6vw, 26px);
+  }
+
+  .topic .art-choices {
+    gap: 4px;
+  }
+  #thread-options .art-choices button {
+    padding: 3px;
+  }
+}
+@media (max-width: 370px) {
+  .members-title span {
+    display: none;
+  }
+  .member-line .avatar {
+    display: none;
+  }
+  .chat-view #feed-sub {
+    font-size: 10px;
+  }
+}
+.people-list {
+  max-height: clamp(214px, calc(94dvh - 262px), 590px);
+}
+@media (max-width: 720px) {
+  .people-list {
+    max-height: clamp(214px, calc(94dvh - 240px), 580px);
+  }
+}
+#thread-options .people-list .member-line :is(.crowned, .set-owner) {
+  min-width: 86px;
+}
+#thread-options .member-line .crowned:hover {
+  color: var(--ac);
+}
+#thread-options .member-line button:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 1px;
+}
+@media (max-width: 720px) {
+  #thread-options .people-list .member-line :is(.crowned, .set-owner) {
+    min-width: 62px;
+    padding-inline: 6px;
   }
 }

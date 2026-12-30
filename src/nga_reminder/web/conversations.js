@@ -167,7 +167,7 @@ function createConversations() {
     $("mode-chat").setAttribute("aria-pressed", active);
     $("mode-list").setAttribute("aria-pressed", !active);
     if (!active) {
-      for (const id of ["thread-owner", "thread-settings", "thread-link", "earlier", "jump-new"])
+      for (const id of ["thread-users", "thread-settings", "thread-link", "earlier", "jump-new"])
         $(id).hidden = true;
     }
   }
@@ -200,7 +200,15 @@ function createConversations() {
     if (value === active) await loadFeedHead(true);
   }
 
+  // Polling and notifications continue while the dialog owns the visible changes.
+  let refreshSidebar = false,
+    reloadFeed = false,
+    followFeed = false;
   function sidebar() {
+    if (panel.open) {
+      refreshSidebar = true;
+      return;
+    }
     groups = groupSubs();
     const sorted = [...groups.values()].sort(
       (a, b) => b.latest.ts - a.latest.ts || b.latest.pid - a.latest.pid,
@@ -258,6 +266,7 @@ function createConversations() {
   }
 
   function header() {
+    if (panel.open) return;
     const group = current();
     $("feed-title").textContent = group ? title(group) : "主题会话";
     $("feed-title").title = group ? title(group) : "";
@@ -266,10 +275,11 @@ function createConversations() {
     $("feed-empty").hidden = !!state.feed.length || state.feedLoading;
     $("earlier").hidden = !state.feedHasMore || !state.feed.length;
     $("earlier").disabled = state.feedLoading;
-    for (const id of ["thread-owner", "thread-settings", "thread-link"]) $(id).hidden = !group;
+    for (const id of ["thread-users", "thread-settings", "thread-link"]) $(id).hidden = !group;
     if (!group) return;
     const owner = group.members.find((s) => s.id === group.owner_id);
-    $("thread-owner").textContent = owner ? "题主 · " + owner.display_name : "选择题主";
+    $("thread-leader").hidden = !owner;
+    $("thread-leader").textContent = owner ? "题主 · " + owner.display_name : "";
     $("thread-link").href = "https://bbs.nga.cn/read.php?tid=" + tid;
   }
 
@@ -304,7 +314,7 @@ function createConversations() {
     state.feedLoading = !!tid;
     header();
     if (!tid) return;
-    const params = new URLSearchParams({tid, limit: FEED_PAGE + 1});
+    const params = new URLSearchParams({ tid, limit: FEED_PAGE + 1 });
     if (older) params.set("before", state.feed.at(-1).cursor);
     if (forward) params.set("after", state.feed[0].cursor);
     try {
@@ -324,8 +334,8 @@ function createConversations() {
         state.feed = combined.slice(0, windowSize);
         newer = more;
       } else {
-        const arrived = opening ? [] : page.filter(n => !latestIds.has(n.pid));
-        latestIds = new Set(page.map(n => n.pid));
+        const arrived = opening ? [] : page.filter((n) => !latestIds.has(n.pid));
+        latestIds = new Set(page.map((n) => n.pid));
         if (arrived.length) {
           bottom = true;
           maybeBrowserNotify(arrived);
@@ -353,73 +363,421 @@ function createConversations() {
     }
   }
 
-  async function save(group, fields) {
-    panel.close();
-    try {
-      await api("/api/threads/" + group.tid, { method: "PATCH", body: JSON.stringify(fields) });
-      await loadSubs();
-      if (active && tid === group.tid && loaded === tid) messages(false);
-    } catch (err) {
-      toast(err.message, "bad");
-    }
-  }
-
-  function settings(owners) {
-    const g = current();
-    if (!g) return;
+  function settings(mode, subId) {
+    const group = current();
+    if (!group) return;
+    const target = group.tid;
+    const members = () => state.subs.filter((s) => s.tid === target);
     const box = $("thread-options");
-    box.replaceChildren();
-    $("thread-heading").textContent = owners ? "选择题主" : "管理主题和订阅";
-    if (owners) {
-      box.append(el("p", "", "仅影响本帖布局。题主的回复显示在右侧。"));
-      for (const s of [...g.members, null]) {
-        const b = el("button", "owner-choice", s ? s.display_name : "不设题主");
-        if (s) b.prepend(avatar(s.display_name, s.color || colors[s.id % colors.length]));
-        if ((s?.id ?? null) === (g.owner_id ?? null)) b.append(icon(ICON_OK));
-        b.onclick = () => save(g, { owner_id: s?.id ?? null });
-        box.append(b);
+    const feedback = $("thread-feedback");
+    const patch = (path, fields) => api(path, { method: "PATCH", body: JSON.stringify(fields) });
+    const threadPath = "/api/threads/" + target;
+    const palette = [
+      ["#178d83", "青绿"],
+      ["#df8941", "橙"],
+      ["#8570c9", "紫"],
+      ["#db7084", "玫红"],
+      ["#5884c7", "蓝"],
+      ["#407448", "松绿"],
+      ["#a24d40", "砖红"],
+      ["#486483", "青灰"],
+    ];
+    const displayedColor = (s) => (s.color || colors[s.id % colors.length]).toLowerCase();
+    const crown = "M3 6l5 5 4-7 4 7 5-5-2 11H5ZM6 20h12";
+    const pen = "m4 16 12-12a2 2 0 0 1 4 4L8 20l-5 1ZM14 6l4 4";
+    let busy = false;
+    let draftUid = "";
+    let editId = null;
+
+    function button(text, action, cls = "", path = "", hint = text) {
+      const b = el("button", cls, text);
+      b.type = "button";
+      b.onclick = action;
+      if (path) b.prepend(icon(path));
+      if (hint !== text) {
+        b.title = hint;
+        b.setAttribute("aria-label", hint);
       }
-    } else {
-      const label = el("input", "thread-label");
-      label.value = g.label || "";
-      label.placeholder = g.title || "主题 " + tid;
-      label.maxLength = 80;
-      label.setAttribute("aria-label", "主题别名");
-      const choices = el("div", "art-choices");
-      let chosen = g.artwork ?? tid % 5;
-      for (let i = 0; i < 5; i++) {
-        const b = el("button");
-        b.innerHTML = art(i);
-        b.setAttribute("aria-label", "主题图标 " + (i + 1));
-        b.setAttribute("aria-pressed", chosen === i);
-        b.onclick = () => {
-          chosen = i;
-          for (const child of choices.children) child.setAttribute("aria-pressed", child === b);
-        };
-        choices.append(b);
-      }
-      const submit = el("button", "primary", "保存主题设置");
-      submit.onclick = () => save(g, { label: label.value.trim(), artwork: chosen });
-      box.append(el("b", "", "主题别名"), label, choices, submit, el("p", "", "本帖订阅"));
-      for (const s of g.members) {
-        const line = el("div", "manage-user");
-        line.append(el("strong", "", s.display_name));
-        for (const [text, run] of [
-          ["楼层", openDrawer],
-          ["编辑", openAddModal],
-          [s.enabled ? "暂停" : "恢复", toggleEnabled],
-          ["删除", deleteSub],
-        ]) {
-          const b = el("button", "", text);
-          b.onclick = () => {
-            panel.close();
-            run(s);
-          };
-          line.append(b);
+      return b;
+    }
+
+    function input(label, placeholder, value = "") {
+      const field = el("input", "v-input");
+      field.setAttribute("aria-label", label);
+      field.placeholder = placeholder;
+      field.value = value;
+      field.autocomplete = "off";
+      field.maxLength = 80;
+      return field;
+    }
+
+    function status(text = "", error = false) {
+      feedback.hidden = !text;
+      feedback.classList.toggle("bad", error);
+      feedback.textContent = text;
+    }
+
+    // Keep all mutations scoped to the thread that opened this dialog.
+    async function commit(request, { close = false, reload = false, added = false, update } = {}) {
+      if (busy) return;
+      busy = true;
+      box.setAttribute("aria-busy", "true");
+      if (added) status("正在添加订阅…");
+      try {
+        const result = await request();
+        const refreshed = await loadSubs();
+        if (!refreshed) {
+          if (panel.dataset.session === session) status("已保存，列表暂未刷新，请稍后重新打开。");
+          return;
         }
-        box.append(line);
+        if (panel.open) reloadFeed ||= reload;
+        else if (active) {
+          if (reload || loaded !== tid) load("open");
+          else messages(false);
+        }
+        if (!panel.open || panel.dataset.session !== session) return;
+        if (close || tid !== target || !members().length) {
+          panel.close();
+          return;
+        }
+        status();
+        if (update) {
+          update();
+          return;
+        }
+        editId = null;
+        if (added) draftUid = "";
+        people();
+        if (added) {
+          const list = box.querySelector(".people-list");
+          list.lastElementChild?.scrollIntoView({ block: "nearest" });
+          status(describeFetch(result));
+        }
+      } catch (err) {
+        if (panel.open && panel.dataset.session === session) status(err.message, true);
+        else toast(err.message, "bad");
+      } finally {
+        busy = false;
+        if (panel.dataset.session === session) box.removeAttribute("aria-busy");
       }
     }
+
+    function editor(person, quick = false) {
+      const options = [...palette];
+      let color = displayedColor(person);
+      if (!options.some(([hex]) => hex === color)) options.push([color, "当前颜色"]);
+      const card = el("form", "edit-card");
+      const label = el("label", "nickname", "昵称");
+      const name = input("昵称", "留空使用 NGA 昵称", person.alias || "");
+      const preview = quick
+        ? avatar(person.display_name, color)
+        : box.querySelector(".editing .avatar");
+      const row = el("div", "palette");
+      const actions = el("div", "edit-actions");
+      function update() {
+        if (preview) {
+          preview.style.backgroundColor = color;
+          preview.textContent = Array.from(name.value.trim() || person.author_name || "UID")[0];
+        }
+        row.querySelectorAll("button").forEach((b, i) => {
+          const picked = color === options[i][0];
+          b.setAttribute("aria-pressed", picked);
+          b.replaceChildren();
+          if (picked) b.append(icon(ICON_OK));
+        });
+      }
+      name.oninput = update;
+      if (quick) {
+        const r = el("span", "quick-name");
+        r.append(preview, name);
+        label.append(r);
+      } else label.append(name);
+      for (const [hex, hue] of options) {
+        const b = button(
+          "",
+          () => {
+            color = hex;
+            update();
+          },
+          "tone",
+          "",
+          hue,
+        );
+        b.style.backgroundColor = hex;
+        row.append(b);
+      }
+      const cancel = () => {
+        if (quick) panel.close();
+        else {
+          editId = null;
+          people();
+        }
+      };
+      const submit = el("button", "primary", "保存修改");
+      submit.type = "submit";
+      card.onsubmit = (e) => {
+        e.preventDefault();
+        const fields = {
+          alias: name.value.trim(),
+          color: color === displayedColor(person) ? person.color : color,
+        };
+        commit(() => patch("/api/subscriptions/" + person.id, fields), { close: quick });
+      };
+      actions.append(button("取消", cancel, "secondary"), submit);
+      card.append(label, el("div", "color-label", "头像颜色"), row, actions);
+      update();
+      return card;
+    }
+
+    function addUser() {
+      const form = el("form", "add-user");
+      const uid = input("用户 ID", "输入 NGA 用户 ID", draftUid);
+      uid.inputMode = "numeric";
+      uid.maxLength = 19;
+      const submit = el("button", "primary", "新增订阅");
+      submit.prepend(icon("M12 5v14M5 12h14"));
+      submit.type = "submit";
+      const hint = el("div", "hint", "新用户自动使用本帖中较少使用的颜色");
+      const sample = el("i");
+      function leastUsed() {
+        const used = new Map(palette.map(([hex]) => [hex, 0]));
+        for (const person of members()) {
+          const hex = displayedColor(person);
+          if (used.has(hex)) used.set(hex, used.get(hex) + 1);
+        }
+        return [...used].sort((a, b) => a[1] - b[1])[0][0];
+      }
+      sample.style.backgroundColor = leastUsed();
+      hint.prepend(sample);
+      form.append(uid, submit);
+      uid.oninput = () => {
+        draftUid = uid.value;
+        status();
+      };
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const raw = uid.value.trim();
+        const id = Number(raw);
+        if (!/^[1-9][0-9]*$/.test(raw) || !Number.isSafeInteger(id)) {
+          status("请输入有效的数字 UID", true);
+          uid.focus();
+          return;
+        }
+        if (members().some((s) => s.author_uid === id)) {
+          status("该用户已在本帖订阅", true);
+          uid.focus();
+          return;
+        }
+        commit(
+          () =>
+            post("/api/subscriptions", {
+              tid: target,
+              author_uid: id,
+              color: leastUsed(),
+              create_only: true,
+            }),
+          { added: true, reload: true },
+        );
+      };
+      box.append(form, hint, feedback);
+    }
+
+    function tools(person, trigger, detail) {
+      const path = "/api/subscriptions/" + person.id;
+      const menu = el("div", "member-menu");
+      menu.popover = "auto";
+      trigger.popoverTargetElement = menu;
+      function position() {
+        const r = trigger.getBoundingClientRect();
+        const h = menu.offsetHeight;
+        menu.style.left = Math.max(8, r.right - menu.offsetWidth) + "px";
+        menu.style.top =
+          Math.max(8, r.bottom + h + 12 > innerHeight ? r.top - h - 5 : r.bottom + 5) + "px";
+        menu.style.visibility = "visible";
+      }
+      const hide = () => menu.hidePopover();
+      function actions() {
+        menu.replaceChildren(
+          button(
+            "查看楼层",
+            () => {
+              hide();
+              openDrawer(person);
+            },
+            "",
+            "M4 5h16M4 12h16M4 19h16",
+          ),
+          button(
+            person.enabled ? "暂停追踪" : "恢复追踪",
+            () => {
+              hide();
+              commit(() => patch(path, { enabled: !person.enabled }), {
+                update: () => {
+                  person = members().find((s) => s.id === person.id);
+                  if (!person) return people();
+                  detail.textContent = userDetail(person);
+                },
+              });
+            },
+            "",
+            person.enabled ? "M8 5v14M16 5v14" : "M6 4l13 8-13 8Z",
+          ),
+          button(
+            "移除订阅",
+            () => {
+              menu.replaceChildren(
+                el("span", "", "移除订阅并删除本地记录？"),
+                button(
+                  "确认移除",
+                  () => {
+                    hide();
+                    commit(() => api(path, { method: "DELETE" }), { reload: true });
+                  },
+                  "danger",
+                ),
+                button("取消", hide),
+              );
+              position();
+              menu.lastElementChild.focus();
+            },
+            "danger",
+            "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7",
+          ),
+        );
+      }
+      menu.onbeforetoggle = (e) => {
+        if (e.newState === "open") {
+          menu.style.visibility = "hidden";
+          actions();
+        }
+      };
+      menu.ontoggle = () => {
+        if (menu.matches(":popover-open")) position();
+      };
+      return menu;
+    }
+
+    function userDetail(s) {
+      return "UID " + s.author_uid + (s.enabled ? "" : " · 已暂停");
+    }
+
+    function syncOwner() {
+      const owner = members()[0]?.owner_id;
+      for (const b of box.querySelectorAll("[data-owner]")) {
+        const selected = Number(b.dataset.owner) === owner;
+        b.className = selected ? "crowned" : "set-owner";
+        b.setAttribute("aria-pressed", selected);
+        b.title = selected ? "取消题主" : "设为题主";
+        b.setAttribute("aria-label", b.title);
+        b.replaceChildren(icon(crown), selected ? "题主" : "设为题主");
+      }
+    }
+
+    function people() {
+      const pos = box.querySelector(".people-list")?.scrollTop || 0;
+      box.replaceChildren(el("div", "context", title(group)));
+      addUser();
+      const heading = el("div", "members-title");
+      heading.append(
+        el("b", "", "已订阅用户 · " + members().length),
+        el("span", "", "题主的回复显示在右侧"),
+      );
+      const list = el("div", "people-list");
+      box.append(heading, list);
+      for (const s of members()) {
+        const detail = el("small", "", userDetail(s));
+        const entry = el("div", "member" + (editId === s.id ? " editing" : ""));
+        const line = el("div", "member-line"),
+          who = el("div", "who");
+        who.append(el("strong", "", s.display_name), detail);
+        const choose = button("", () =>
+          commit(
+            () =>
+              patch(threadPath, {
+                owner_id: choose.getAttribute("aria-pressed") === "true" ? null : s.id,
+              }),
+            { update: syncOwner },
+          ),
+        );
+        choose.dataset.owner = s.id;
+        const pencil = button(
+          "",
+          () => {
+            editId = editId === s.id ? null : s.id;
+            people();
+            box.querySelector(".nickname input")?.focus();
+          },
+          "pencil",
+          pen,
+          "编辑 " + s.display_name,
+        );
+        const more = button("", null, "more", "M5 12h.2M12 12h.2M19 12h.2", "更多操作");
+        line.append(avatar(s.display_name, displayedColor(s)), who, choose, pencil, more);
+        entry.append(line);
+        list.append(entry);
+        if (editId === s.id) entry.append(editor(s));
+        entry.append(tools(s, more, detail));
+      }
+      syncOwner();
+      list.scrollTop = pos;
+
+      list.querySelector(".editing")?.scrollIntoView({ block: "nearest" });
+    }
+
+    function topic() {
+      const form = el("form");
+      const label = el("label", "nickname", "主题别名");
+      const name = input("主题别名", group.title || "主题 " + target, group.label || "");
+      label.append(name);
+      const choices = el("div", "art-choices");
+      let chosen = group.artwork ?? target % 5;
+      const refresh = () =>
+        [...choices.children].forEach((b, i) => b.setAttribute("aria-pressed", i === chosen));
+      ["山峰", "夕阳", "海浪", "湖畔", "城市"].forEach((name, i) => {
+        const b = button(
+          "",
+          () => {
+            chosen = i;
+            refresh();
+          },
+          "",
+          "",
+          name,
+        );
+        b.innerHTML = art(i);
+        choices.append(b);
+      });
+      refresh();
+      const submit = el("button", "primary", "保存");
+      submit.type = "submit";
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        commit(() => patch(threadPath, { label: name.value.trim(), artwork: chosen }), {
+          close: true,
+        });
+      };
+      form.append(label, el("div", "color-label", "主题头像"), choices, submit);
+      box.replaceChildren(form);
+    }
+
+    const session = String(Number(panel.dataset.session || 0) + 1);
+    panel.dataset.session = session;
+    panel.append(feedback);
+    panel.className = mode;
+    box.removeAttribute("aria-busy");
+    status();
+    $("thread-heading").textContent = { quick: "编辑订阅", people: "用户管理", topic: "主题管理" }[
+      mode
+    ];
+    if (mode === "quick") {
+      const person = members().find((s) => s.id === subId);
+      if (!person) return;
+      box.replaceChildren(
+        el("div", "context", title(group) + " · UID " + person.author_uid),
+        editor(person, true),
+      );
+    } else if (mode === "people") people();
+    else topic();
     panel.showModal();
   }
 
@@ -448,7 +806,13 @@ function createConversations() {
     if (n.quote_text) bubble.prepend(el("blockquote", "", n.quote_text));
     const main = el("div", "chat-main");
     main.append(meta, bubble);
-    row.append(avatar(name, sub?.color || colors[n.subscription_id % colors.length]), main);
+    const edit = el("button", "avatar", Array.from(name.trim())[0] || "?");
+    edit.style.backgroundColor = sub?.color || colors[n.subscription_id % colors.length];
+    edit.title = "编辑订阅 · " + name;
+    edit.setAttribute("aria-label", edit.title);
+    edit.setAttribute("aria-haspopup", "dialog");
+    edit.onclick = () => settings("quick", n.subscription_id);
+    row.append(edit, main);
     return row;
   }
 
@@ -457,6 +821,10 @@ function createConversations() {
   }
 
   function messages(bottom) {
+    if (panel.open) {
+      followFeed ||= bottom;
+      return;
+    }
     const key = JSON.stringify([
       tid,
       current()?.owner_id,
@@ -525,9 +893,7 @@ function createConversations() {
       reading ||
       document.hidden ||
       !body.clientHeight ||
-      document.querySelector(
-        "dialog[open],.modal-root:not([hidden]),#guide:not([hidden]),#drawer:not([hidden])",
-      )
+      document.querySelector("dialog[open],.modal-root:not([hidden]),#guide:not([hidden])")
     )
       return;
     const bounds = body.getBoundingClientRect();
@@ -550,7 +916,7 @@ function createConversations() {
         scheduleRead();
         return;
       }
-      for (const node of nodes) delete node.dataset.unread;
+      if (!panel.open) for (const node of nodes) delete node.dataset.unread;
       for (const n of state.feed) {
         if (n.read_at || !pids.includes(n.pid)) continue;
         n.read_at = true;
@@ -576,6 +942,20 @@ function createConversations() {
     $("mode-chat").onclick = () => setMode(true);
     $("mode-list").onclick = () => setMode(false);
     $("mode-help").onclick = help;
+    const closeMenu = () => panel.querySelector(":popover-open")?.hidePopover();
+    panel.addEventListener("scroll", closeMenu, true);
+    window.addEventListener("resize", closeMenu);
+    panel.addEventListener("close", () => {
+      if (panel.open || !active) return;
+      const reload = reloadFeed,
+        bottom = followFeed;
+      reloadFeed = followFeed = false;
+      if (refreshSidebar) sidebar();
+      else header();
+      refreshSidebar = false;
+      if (reload || loaded !== tid) load("open");
+      else messages(bottom);
+    });
     for (const dialog of [guide, panel]) {
       dialog.querySelector("[data-dismiss]").onclick = () => dialog.close();
       dialog.addEventListener("close", scheduleRead);
@@ -597,21 +977,25 @@ function createConversations() {
       .forEach((n) => n.prepend(avatar("松青远"[n.dataset.user], colors[n.dataset.user])));
     $("thread-back").append(icon("M15 5l-7 7 7 7"));
     $("thread-back").onclick = () => document.body.classList.add("topic-list");
-    $("thread-settings").append(icon("M4 7h16M4 17h16M9 4v6m6 4v6"));
-    $("thread-settings").onclick = () => settings(false);
-    $("thread-owner").onclick = () => settings(true);
+    $("thread-settings").onclick = () => settings("topic");
+    $("thread-users").onclick = () => settings("people");
     $("earlier").onclick = () => load("older");
     jump.textContent = "↓ 回到最新";
     jump.onclick = goLatest;
-    body.addEventListener("scroll", () => {
-      if (!active || !body.clientHeight || !state.feed.length) return;
-      pinned = !newer && nearBottom();
-      jump.hidden = pinned;
-      scheduleRead();
-      if (state.feedLoading || body.scrollHeight <= body.clientHeight) return;
-      if (body.scrollTop < 100 && state.feedHasMore) load("older");
-      else if (newer && body.scrollHeight - body.clientHeight - body.scrollTop < 100) load("newer");
-    }, {passive:true});
+    body.addEventListener(
+      "scroll",
+      () => {
+        if (!active || !body.clientHeight || !state.feed.length) return;
+        pinned = !newer && nearBottom();
+        jump.hidden = pinned;
+        scheduleRead();
+        if (state.feedLoading || body.scrollHeight <= body.clientHeight) return;
+        if (body.scrollTop < 100 && state.feedHasMore) load("older");
+        else if (newer && body.scrollHeight - body.clientHeight - body.scrollTop < 100)
+          load("newer");
+      },
+      { passive: true },
+    );
     // Lazy images and viewport changes can change the bottom after rendering.
     const resize = new ResizeObserver(() => {
       if (!active || !body.clientHeight) return;

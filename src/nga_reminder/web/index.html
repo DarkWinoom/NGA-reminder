@@ -149,13 +149,27 @@
     <header class="main-head">
       <button id="thread-back" aria-label="返回主题列表" hidden></button>
       <div class="main-head-title">
-        <h1 id="feed-title">全部通知</h1>
+        <div class="title-wrap">
+          <h1 id="feed-title">全部通知</h1>
+          <a id="thread-link" target="_blank" rel="noreferrer" hidden>原帖
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+              <path d="M7 17 18 6M7 6h11v11"/>
+            </svg>
+          </a>
+        </div>
         <span class="muted" id="feed-sub"></span>
       </div>
       <div class="main-head-actions">
-        <a id="thread-link" target="_blank" rel="noreferrer" hidden>原帖 ↗</a>
-        <button id="thread-owner" hidden></button>
-        <button id="thread-settings" title="管理主题和订阅" aria-label="管理主题和订阅" hidden></button>
+        <button id="thread-users" aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 20a7 6 0 0 1 14 0M17 4q6 4 0 8m2 2q3 2 3 6"/>
+          </svg>
+          <strong>用户管理</strong><span class="leader" id="thread-leader" hidden></span>
+        </button>
+        <button id="thread-settings" aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6m6 4v6"/></svg>
+          <strong>主题管理</strong>
+        </button>
         <span class="muted" id="feed-count"></span>
       </div>
     </header>
@@ -354,9 +368,9 @@
 </div>
 
 <!-- ========================= 抽屉：楼层列表 ========================= -->
-<div class="drawer-root" id="drawer" hidden>
+<dialog class="drawer-root" id="drawer" aria-labelledby="drawer-title">
   <div class="scrim" data-close-drawer></div>
-  <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+  <aside class="drawer">
     <header class="drawer-head">
       <div>
         <h2 id="drawer-title"></h2>
@@ -368,7 +382,7 @@
     </header>
     <div id="drawer-body" class="drawer-body"></div>
   </aside>
-</div>
+</dialog>
 
 <!-- ========================= 引导页（新用户） =========================
      唤起条件：没配账号 且 一个订阅都没有。
@@ -616,9 +630,12 @@
 <dialog id="thread-dialog" aria-labelledby="thread-heading">
   <div class="head">
     <h2 id="thread-heading"></h2>
-    <button data-dismiss aria-label="关闭">×</button>
+    <button data-dismiss aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
   </div>
   <div id="thread-options"></div>
+  <div id="thread-feedback" role="status" hidden></div>
 </dialog>
 <script src="/static/conversations.js"></script>
 <script src="/static/app.js"></script>

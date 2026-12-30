@@ -542,3 +542,23 @@ def test_duplicate_subscription_updates_metadata_without_refetching(client, monk
     client.patch(f"/api/subscriptions/{first['id']}", json={"enabled": False})
     checked = client.post(f"/api/subscriptions/{first['id']}/check").json()
     assert checked["skipped"] is True
+
+
+def test_quick_add_only_creates_new_pairs(client):
+    store = client.app.state.nga.store
+    original = store.upsert_subscription(101, 22, alias="松风", color="#178d83")
+    body = {"tid": 101, "author_uid": 22, "color": "#8570c9", "create_only": True}
+    assert client.post("/api/subscriptions", json=body).status_code == 409
+    saved = store.get_subscription(original.id)
+    assert (saved.alias, saved.color) == ("松风", "#178d83")
+
+    for pair in ({"tid": 102}, {"author_uid": 23}):
+        result = client.post("/api/subscriptions", json=body | pair)
+        assert result.is_success
+        assert result.json()["color"] == body["color"]
+    assert len(store.list_subscriptions()) == 3
+
+    # The original subscription form still allows updating a known pair.
+    result = client.post("/api/subscriptions", json=body | {"create_only": False})
+    assert result.json()["id"] == original.id
+    assert result.json()["color"] == body["color"]

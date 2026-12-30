@@ -160,6 +160,10 @@ def _parse_cursor(value: str) -> tuple[str, int]:
     return stamp, pid
 
 
+class DuplicateSubscription(Exception):
+    """A create-only request conflicts with an existing thread/user pair."""
+
+
 class Store:
     """All persistence for the application."""
 
@@ -266,15 +270,16 @@ class Store:
         title: str = "",
         alias: str = "",
         color: str = "",
+        create_only: bool = False,
     ) -> Subscription:
         """Create a subscription, or refresh the metadata of an existing one.
 
         The same ``(tid, author_uid)`` pair is never duplicated: adding it a
-        second time updates the cached title/name instead of raising.
+        second time updates metadata unless create_only requests a strict insert.
         """
         conn = self._connect()
         with conn:
-            conn.execute(
+            cur = conn.execute(
                 """
                 INSERT INTO subscription
                     (tid, author_uid, author_name, title, alias, color, created_at)
@@ -292,9 +297,12 @@ class Store:
                     color = CASE WHEN excluded.color != ''
                                  THEN excluded.color
                                  ELSE subscription.color END
+                WHERE NOT ?
                 """,
-                (tid, author_uid, author_name, title, alias, color, _now()),
+                (tid, author_uid, author_name, title, alias, color, _now(), create_only),
             )
+            if create_only and not cur.rowcount:
+                raise DuplicateSubscription
         row = conn.execute(
             "SELECT * FROM subscription WHERE tid = ? AND author_uid = ?", (tid, author_uid)
         ).fetchone()

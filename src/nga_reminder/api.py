@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .config import Settings, get_settings
-from .db import POLL_INTERVAL_KEY, Store
+from .db import POLL_INTERVAL_KEY, DuplicateSubscription, Store
 from .export import build_export
 from .nga.bbcode import to_display_text
 from .nga.client import NgaClient, parse_thread_ref, post_url
@@ -89,6 +89,7 @@ class CookieBody(BaseModel):
 
 
 class SubscriptionBody(BaseModel):
+    create_only: bool = False
     url: str = Field(default="", description="主题链接，如 read.php?tid=123&authorid=456")
     tid: int | None = Field(default=None, description="主题 ID")
     author_uid: int | None = Field(default=None, description="目标用户 UID")
@@ -419,14 +420,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
             )
 
-        sub = _store().upsert_subscription(
-            tid,
-            author_uid,
-            author_name=body.author_name,
-            title="",
-            alias=body.alias,
-            color=body.color,
-        )
+        try:
+            sub = _store().upsert_subscription(
+                tid,
+                author_uid,
+                author_name=body.author_name,
+                alias=body.alias,
+                color=body.color,
+                create_only=body.create_only,
+            )
+        except DuplicateSubscription:
+            raise HTTPException(status_code=409, detail="该用户已在本帖订阅") from None
         try:
             count, delivered, reason = state.watcher.check_subscription(
                 sub.id, initialize_only=True

@@ -1126,11 +1126,11 @@ svg {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 16px 18px;
+  padding: 12px 18px;
   border-bottom: 1px solid var(--glass-line);
 }
 .modal-head h2 { margin: 0; font-size: 17px; font-weight: 700; }
-.modal-head .icon-btn { margin-left: auto; }
+.modal-head .icon-btn { margin-left: auto; width: 32px; height: 32px; }
 
 .modal-body { padding: 16px 18px; overflow-y: auto; }
 
@@ -1317,7 +1317,17 @@ svg {
 
 /* ============================== 抽屉 ============================== */
 
-.drawer-root {
+.drawer-root::backdrop { background: transparent; }
+.drawer-root[open] {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
   position: fixed;
   inset: 0;
   z-index: 100;
