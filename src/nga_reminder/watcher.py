@@ -736,7 +736,8 @@ class Watcher:
         delivered = False
         try:
             # 点击通知直接打开本项目，而不是跳到 NGA。
-            delivered = bool(self.notifier.notify(title, toast_body, url=self.app_url))
+            url = f"{self.app_url}#tid={sub.tid}&pid={latest.floor.pid}" if self.app_url else ""
+            delivered = bool(self.notifier.notify(title, toast_body, url=url))
         except Exception as exc:  # pragma: no cover - defensive
             self.logger.warning("通知失败: %s", exc)
 

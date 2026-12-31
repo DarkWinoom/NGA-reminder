@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .config import Settings, get_settings
 from .db import POLL_INTERVAL_KEY, DuplicateSubscription, Store
-from .export import build_export
+from .export import PREVIEW_ROWS, build_export, preview_export, thread_names
 from .nga.bbcode import to_display_text
 from .nga.client import NgaClient, parse_thread_ref, post_url
 from .nga.errors import (
@@ -115,6 +115,7 @@ class ViewSinceBody(BaseModel):
 
 
 class ThreadViewBody(BaseModel):
+    pinned: bool = False
     owner_id: int | None = Field(default=None, gt=0, lt=2**63)
     label: str = Field(default="", max_length=80)
     artwork: int = Field(default=0, ge=0, le=4)
@@ -125,6 +126,7 @@ class VisiblePosts(BaseModel):
 
 
 class ExportBody(BaseModel):
+    group_by: Literal["subscription", "thread"] = "subscription"
     subscription_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1)]] = Field(min_length=1)
     format: Literal["json", "xlsx"]
     timezone_offset_minutes: int = Field(default=0, ge=-840, le=840)
@@ -198,9 +200,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # 楼层定位器：把回复的 pid 换算成 NGA 页面上的真实楼号与页码。
     locator = FloorLocator(client)
-    watcher = Watcher(
-        store, client, notifier, app_url=settings.app_url, locator=locator
-    )
+    watcher = Watcher(store, client, notifier, app_url=settings.app_url, locator=locator)
 
     def _stored_interval() -> int:
         """The interval the user picked, falling back to the configured one."""
@@ -238,15 +238,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if fixed:
                 logger.info("清理了 %d 条早于订阅时间的通知记录", fixed)
             _store().collect_since(_store().get_view_since())
-            logger.info(
-                "沿用已设置的订阅时间 %s", _store().get_view_since()
-            )
+            logger.info("沿用已设置的订阅时间 %s", _store().get_view_since())
         else:
             _store().reset_view()
         service.start()
-        logger.info(
-            "NGA Reminder 已启动，轮询间隔 %ds", _stored_interval()
-        )
+        logger.info("NGA Reminder 已启动，轮询间隔 %ds", _stored_interval())
         try:
             yield
         finally:
@@ -372,16 +368,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def read_thread(tid: int, body: VisiblePosts) -> dict:
         return {"marked": _store().read_visible(tid, body.pids)}
 
-    @app.post("/api/subscriptions/export")
-    def export_subscriptions(body: ExportBody) -> Response:
+    @app.post("/api/threads/{tid}/read-all")
+    def read_all(tid: int, undo: str = "") -> dict:
+        if undo:
+            try:
+                age = datetime.now(UTC) - datetime.fromisoformat(undo)
+            except (TypeError, ValueError):
+                raise HTTPException(400, "无效的撤销请求") from None
+            if not timedelta() <= age <= timedelta(seconds=15):
+                raise HTTPException(400, "撤销已过期")
+        count, stamp = _store().mark_thread(tid, undo)
+        return {"marked": count, "stamp": stamp}
+
+    @app.get("/api/subscriptions/export/options")
+    def export_options(response: Response) -> list[dict]:
+        response.headers["Cache-Control"] = "no-store"
+        return _store().export_options()
+
+    def _export_data(body: ExportBody, sample: int = 0):
         ids = list(dict.fromkeys(body.subscription_ids))
-        selection = _store().subscription_export(ids)
-        if len(selection) != len(ids):
+        grouped = body.group_by == "thread"
+        selection = _store().subscription_export(ids, chronological=grouped, sample=sample)
+        threads = thread_names(_store().export_options()) if grouped else None
+        if len(selection) != len(ids) or (
+            threads is not None and any(sub.tid not in threads for sub, _ in selection.values())
+        ):
             raise HTTPException(status_code=404, detail="部分订阅已不存在，请重新选择。")
         zone = timezone(timedelta(minutes=body.timezone_offset_minutes))
-        filename, media_type, content = build_export(
-            [selection[sub_id] for sub_id in ids], body.format, datetime.now(zone)
-        )
+        return [selection[i] for i in ids], body.format, datetime.now(zone), threads
+
+    @app.post("/api/subscriptions/export/preview")
+    def preview_subscriptions(body: ExportBody, response: Response) -> list[dict]:
+        response.headers["Cache-Control"] = "no-store"
+        return preview_export(*_export_data(body, PREVIEW_ROWS))
+
+    @app.post("/api/subscriptions/export")
+    def export_subscriptions(body: ExportBody) -> Response:
+        filename, media_type, content = build_export(*_export_data(body))
         return Response(
             content,
             media_type=media_type,
@@ -475,18 +498,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"deleted": sub_id}
 
     @app.get("/api/subscriptions/{sub_id}/posts")
-    def list_posts(sub_id: int, limit: int = 50) -> list[dict]:
+    def list_posts(sub_id: int, limit: int = 50, before: str = "") -> list[dict]:
         sub = _store().get_subscription(sub_id)
         if sub is None:
             raise HTTPException(status_code=404, detail="订阅不存在")
         since = _store().get_view_since()
-        posts = _store().list_posts(sub_id, limit=limit, since=since)
+        posts = _store().list_posts(sub_id, limit=limit, since=since, before=before)
         # 库里存的是原始 BBCode，界面要的是能直接读的正文
         for post in posts:
             post["content"] = to_display_text(post.get("content") or "")
-            post["url"] = post_url(
-                sub.tid, post.get("pid"), post.get("floor_page")
-            )
+            post["url"] = post_url(sub.tid, post.get("pid"), post.get("floor_page"))
         return posts
 
     @app.post("/api/subscriptions/{sub_id}/read")
@@ -554,9 +575,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             profile = probe.get_user_profile(int(uid))
         except NgaAuthError:
-            raise HTTPException(
-                status_code=401, detail="Cookie 无效或已过期，请重新复制"
-            ) from None
+            raise HTTPException(status_code=401, detail="Cookie 无效或已过期，请重新复制") from None
         except NgaApiError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         except (NgaError, ValueError) as exc:
@@ -617,9 +636,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         locator merely ran out of probes for stays ``0``, so the next visit
         gives it another go: 「没找完」和「确实不存在」不是一回事。
         """
-        targets = [item for item in items if not item.get("floor_no")][
-            :FLOOR_BACKFILL_BATCH
-        ]
+        targets = [item for item in items if not item.get("floor_no")][:FLOOR_BACKFILL_BATCH]
         if not targets or not state.floor_backfill_lock.acquire(blocking=False):
             return
 
@@ -664,33 +681,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         before: str = "",
         subscription_id: int | None = None,
         tid: int | None = None,
+        around: Annotated[int | None, Field(gt=0, lt=2**63 - 1)] = None,
     ) -> list[dict]:
-        """The notification feed: one entry per alerted floor.
-
-        Only what arrived since the app started (or since the list was last
-        cleared) is here -- the feed never goes back in time.
-
-        ``after`` / ``before`` are cursors ("<收录时间>|<pid>") and
-        ``subscription_id`` narrows the list to one subscription: together
-        they drive the endless scroll.
-        """
-        since = _store().get_view_since()
-        feed = _store().list_feed(
-            limit=limit,
-            since=since,
-            after=after,
-            before=before,
-            subscription_id=subscription_id,
-            tid=tid,
-        )
+        """Page by collection time in list mode, or posting time within a thread."""
+        if around is not None:
+            if tid is None or before or after or subscription_id is not None:
+                raise HTTPException(400, "定位楼层需要指定主题且不能同时分页或筛选")
+            feed = _store().around_post(tid, around)
+        else:
+            feed = _store().list_feed(
+                limit=limit,
+                after=after,
+                before=before,
+                subscription_id=subscription_id,
+                tid=tid,
+            )
         for item in feed:
             item["content"] = to_display_text(item.get("content") or "")
-            item["url"] = post_url(
-                item.get("tid"), item.get("pid"), item.get("floor_page")
-            )
+            item["url"] = post_url(item.get("tid"), item.get("pid"), item.get("floor_page"))
             # 游标由服务端生成：客户端原样带回来，不用自己拼时间戳。
-            if tid is None:
-                item.pop("read_at", None)
             stamp = item["ts"] if tid is not None else item["created_at"]
             item["cursor"] = f"{stamp}|{item['pid']}"
         # 老通知还没有楼号——顺手在后台补一批，用户下一轮刷新就能看到。

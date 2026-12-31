@@ -78,6 +78,7 @@ CREATE INDEX IF NOT EXISTS idx_notif_created ON notification_log (created_at DES
 
 #: Columns added after the first release; applied to existing databases.
 MIGRATIONS: dict[str, dict[str, str]] = {
+    "thread_view": {"pinned": "INTEGER NOT NULL DEFAULT 0"},
     "subscription": {
         "alias": "TEXT NOT NULL DEFAULT ''",
         "color": "TEXT NOT NULL DEFAULT ''",
@@ -229,20 +230,43 @@ class Store:
         row = conn.execute("SELECT * FROM subscription WHERE id = ?", (sub_id,)).fetchone()
         return self._row_to_subscription(row) if row else None
 
-    def subscription_export(self, ids: list[int]) -> dict[int, tuple[Subscription, list[dict]]]:
+    def export_options(self) -> list[dict]:
+        """The download covers the entire local archive, regardless of view_since."""
+        rows = self._connect().execute(
+            """
+            SELECT s.id, s.tid, s.author_uid, s.author_name, s.alias, s.color, s.title,
+                   v.label, v.artwork,
+                   (SELECT COUNT(*) FROM seen_post p WHERE p.subscription_id=s.id) AS total
+            FROM subscription s LEFT JOIN thread_view v ON v.tid=s.tid
+            ORDER BY s.id
+            """
+        )
+        return [dict(row) for row in rows]
+
+    def subscription_export(
+        self, ids: list[int], *, chronological: bool = False, sample: int = 0
+    ) -> dict[int, tuple[Subscription, list[dict]]]:
         """Read the selected subscriptions and all saved replies in one SQLite snapshot."""
         placeholders = ",".join("?" for _ in ids)
         reply_columns = ("pid", "floor_no", "floor_page", "ts", "content", "quote_text")
         conn = self._connect()
+        direction = "ASC" if chronological else "DESC"
+        # Limit before loading the text of a preview, including for large archives.
+        subset = ""
+        if sample:
+            subset = f"""AND p.rowid IN (
+                SELECT rowid FROM seen_post WHERE subscription_id=s.id
+                ORDER BY ts {direction}, pid {direction} LIMIT ?
+            )"""
         rows = conn.execute(
             f"""
             SELECT s.*, p.pid, p.floor_no, p.floor_page, p.ts, p.content, p.quote_text
             FROM subscription s
-            LEFT JOIN seen_post p ON p.subscription_id = s.id
+            LEFT JOIN seen_post p ON p.subscription_id = s.id {subset}
             WHERE s.id IN ({placeholders})
-            ORDER BY s.id, p.ts DESC, p.pid DESC
+            ORDER BY s.id, p.ts {direction}, p.pid {direction}
             """,
-            ids,
+            [sample, *ids] if sample else ids,
         )
         result = {}
         for sub_id, group in groupby(rows, key=lambda row: row["id"]):
@@ -458,7 +482,7 @@ class Store:
         return cur.rowcount > 0
 
     def list_posts(
-        self, subscription_id: int, limit: int = 50, *, since: str | None = None
+        self, subscription_id: int, limit: int = 50, *, since: str | None = None, before: str = ""
     ) -> list[dict]:
         """List the floors recorded for a subscription, newest first.
 
@@ -472,13 +496,18 @@ class Store:
         bound = _since_epoch(since)
         sql = """
             SELECT pid, lou, floor_no, floor_page, ts, content, quote_text,
-                   notified, delivered, read_at, created_at
+                   notified, collected, delivered, read_at, created_at
             FROM seen_post WHERE subscription_id = ?
         """
         args: list[Any] = [subscription_id]
         if bound is not None:
             sql += " AND ts >= ?"
             args.append(bound)
+        if before:
+            stamp, pid = _parse_cursor(before)
+            if stamp:
+                sql += " AND (ts, pid) < (?, ?)"
+                args.extend([stamp, pid])
         sql += " ORDER BY ts DESC, pid DESC LIMIT ?"
         args.append(limit)
         conn = self._connect()
@@ -490,10 +519,18 @@ class Store:
         bound = _since_epoch(self.get_view_since())
         rows = self._connect().execute(
             """
-            SELECT s.id, v.owner_id, v.label, v.artwork, p.pid, p.ts, p.delivered,
-                   substr(p.content, 1, 300) AS preview
+            SELECT s.id, v.owner_id, COALESCE(v.pinned,0) AS pinned, v.label, v.artwork,
+                   p.pid, p.ts, p.delivered,
+                   substr(p.content, 1, 300) AS preview,
+                   u.pid AS unread_pid, u.ts AS unread_ts
               FROM subscription s
               LEFT JOIN thread_view v ON v.tid = s.tid
+              LEFT JOIN seen_post u ON u.rowid = (
+                  SELECT rowid FROM seen_post
+                   WHERE subscription_id = s.id AND notified = 1 AND collected = 1
+                     AND read_at IS NULL AND ts >= ?
+                   ORDER BY ts, pid LIMIT 1
+              )
               LEFT JOIN seen_post p ON p.rowid = (
                   SELECT rowid FROM seen_post
                    WHERE subscription_id = s.id AND notified = 1 AND collected = 1
@@ -501,7 +538,7 @@ class Store:
                    ORDER BY ts DESC, pid DESC LIMIT 1
               )
             """,
-            (bound or 0,),
+            (bound or 0, bound or 0),
         )
         return {row["id"]: dict(row) for row in rows}
 
@@ -513,15 +550,36 @@ class Store:
                 (tid,),
             )
             owner = fields.get("owner_id")
-            if owner is not None and not conn.execute(
-                "SELECT 1 FROM subscription WHERE id=? AND tid=?", (owner, tid)
-            ).fetchone():
+            if (
+                owner is not None
+                and not conn.execute(
+                    "SELECT 1 FROM subscription WHERE id=? AND tid=?", (owner, tid)
+                ).fetchone()
+            ):
                 return False
-            for key in ("owner_id", "label", "artwork"):
+            for key in ("owner_id", "label", "artwork", "pinned"):
                 if key in fields:
                     conn.execute(f"UPDATE thread_view SET {key}=? WHERE tid=?", (fields[key], tid))
             row = conn.execute("SELECT 1 FROM thread_view WHERE tid=?", (tid,)).fetchone()
             return row is not None
+
+    def mark_thread(self, tid: int, undo: str = "") -> tuple[int, str]:
+        # Undo matches exactly this write, never earlier receipts or later arrivals.
+        stamp = _now()
+        conn = self._connect()
+        with conn:
+            cur = conn.execute(
+                """UPDATE seen_post SET read_at=?
+                   WHERE subscription_id IN (SELECT id FROM subscription WHERE tid=?)
+                     AND notified=1 AND collected=1 AND ts >= ? AND read_at IS ?""",
+                (
+                    None if undo else stamp,
+                    tid,
+                    _since_epoch(self.get_view_since()) or 0,
+                    undo or None,
+                ),
+            )
+        return cur.rowcount, stamp
 
     def read_visible(self, tid: int, pids: list[int]) -> int:
         conn = self._connect()
@@ -529,11 +587,32 @@ class Store:
             cur = conn.execute(
                 f"""UPDATE seen_post SET read_at=?
                     WHERE subscription_id IN (SELECT id FROM subscription WHERE tid=?)
-                    AND notified=1 AND collected=1 AND read_at IS NULL
+                    AND notified=1 AND collected=1 AND read_at IS NULL AND ts >= ?
                     AND pid IN ({",".join("?" for _ in pids)})""",
-                (_now(), tid, *pids),
+                (_now(), tid, _since_epoch(self.get_view_since()) or 0, *pids),
             )
         return cur.rowcount
+
+    def around_post(self, tid: int, pid: int, radius: int = 15) -> list[dict]:
+        row = (
+            self._connect()
+            .execute(
+                """SELECT ts FROM seen_post p JOIN subscription s ON p.subscription_id=s.id
+               WHERE s.tid=? AND p.pid=? AND p.notified=1 AND p.collected=1 AND p.ts>=?""",
+                (tid, pid, _since_epoch(self.get_view_since()) or 0),
+            )
+            .fetchone()
+        )
+        if not row:
+            return []
+        ts = row["ts"]
+        head = self.list_feed(tid=tid, after=f"{ts}|{pid}", limit=radius + 1)
+        tail = self.list_feed(tid=tid, before=f"{ts}|{pid + 1}", limit=radius + 2)
+        page = head[-radius:] + tail[: radius + 1]
+        if page:
+            page[0]["has_newer"] = len(head) > radius
+            page[-1]["has_older"] = len(tail) > radius + 1
+        return page
 
     def list_feed(
         self,
@@ -600,9 +679,7 @@ class Store:
             rows.reverse()
         return [dict(r) for r in rows]
 
-    def set_post_floor(
-        self, subscription_id: int, pid: int, floor_no: int, floor_page: int
-    ) -> int:
+    def set_post_floor(self, subscription_id: int, pid: int, floor_no: int, floor_page: int) -> int:
         """Write a reply's real position back into the ledger.
 
         ``floor_no`` is ``-1`` when the position was looked for and could not

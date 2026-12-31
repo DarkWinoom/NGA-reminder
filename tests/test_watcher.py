@@ -387,7 +387,7 @@ def test_new_post_is_detected_and_notified(store):
     assert "某主题" in title
     assert "新回复" in body
     # 点击桌面通知打开的是本项目，不是 NGA 的楼层链接。
-    assert url == "http://127.0.0.1:8765/"
+    assert url == f"http://127.0.0.1:8765/#tid={sub.tid}&pid=30"
     assert store.unread_count(sub.id) == 1
 
 

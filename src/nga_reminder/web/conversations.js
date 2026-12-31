@@ -71,6 +71,7 @@ function createConversations() {
     list: "M4 6h.5M9 6h11M4 12h.5M9 12h11M4 18h.5M9 18h11",
   };
   const colors = ["#178d83", "#df8941", "#8570c9", "#db7084", "#5884c7", "#548998"];
+  const displayedColor = (s) => (s.color || colors[s.id % colors.length]).toLowerCase();
   let active = false,
     tid = null,
     loaded = null,
@@ -78,12 +79,18 @@ function createConversations() {
   // Keep three pages around the viewport. The latest IDs are independent of
   // this window so a refresh while reading history cannot replay old alerts.
   const windowSize = 3 * FEED_PAGE;
+  let lastHeadRefresh = 0;
   let latestIds = new Set(),
     newer = false,
     pinned = false,
-    readTimer,
-    reading = false,
+    pending = 0,
+    divider = null,
+    filter = null,
+    restorePoint = null,
+    target = null,
     signature = "";
+  const scheduleRead = receipts.schedule;
+  const up = $("jump-unread");
   const current = () => groups.get(tid);
   const clock = (d) =>
     d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -104,7 +111,7 @@ function createConversations() {
     const updates = subs.filter((s) => {
       const old = previous.get(s.id);
       return (
-        s.tid !== loaded &&
+        (s.tid !== loaded || (filter && filter.id !== s.id)) &&
         old &&
         s.pid &&
         s.pid !== old.pid &&
@@ -167,7 +174,14 @@ function createConversations() {
     $("mode-chat").setAttribute("aria-pressed", active);
     $("mode-list").setAttribute("aria-pressed", !active);
     if (!active) {
-      for (const id of ["thread-users", "thread-settings", "thread-link", "earlier", "jump-new"])
+      for (const id of [
+        "thread-users",
+        "thread-settings",
+        "thread-link",
+        "earlier",
+        "jump-new",
+        "jump-unread",
+      ])
         $(id).hidden = true;
     }
   }
@@ -175,6 +189,7 @@ function createConversations() {
   async function setMode(value) {
     if (active === value) return;
     closeAllMenus();
+    clearFilter();
     active = value;
     try {
       localStorage.setItem("nga-view", active ? "chat" : "list");
@@ -188,7 +203,7 @@ function createConversations() {
     loaded = null;
     feed.replaceChildren();
     $("feed-more").hidden = true;
-    document.body.classList.toggle("topic-list", active && narrow.matches);
+    document.body.classList.toggle("topic-list", active && narrow.matches && !target);
     layout();
     if (active) {
       subsSignature = null;
@@ -211,9 +226,11 @@ function createConversations() {
     }
     groups = groupSubs();
     const sorted = [...groups.values()].sort(
-      (a, b) => b.latest.ts - a.latest.ts || b.latest.pid - a.latest.pid,
+      (a, b) => b.pinned - a.pinned || b.latest.ts - a.latest.ts || b.latest.pid - a.latest.pid,
     );
+    if (target && groups.has(target.tid)) tid = target.tid;
     if (!current()) {
+      clearFilter();
       tid = sorted[0]?.tid ?? null;
       if (loaded && loaded !== tid) {
         state.feedRevision++;
@@ -221,6 +238,11 @@ function createConversations() {
         state.feed = [];
         feed.replaceChildren();
       }
+    }
+    if (filter) {
+      const selected = current()?.members.find((s) => s.id === filter.id);
+      if (!selected) clearFilter();
+      else filter = selected;
     }
     if (!tid) document.body.classList.add("topic-list");
     $("subs-empty").hidden = !!tid;
@@ -248,19 +270,40 @@ function createConversations() {
       );
       const n = unread(g);
       if (n) time.append(el("em", "", n > 99 ? "99+" : n));
+      if (g.pinned)
+        info.firstChild.prepend(icon("M5 3h14l-3 4v5l4 3H4l4-3V7ZM12 15v7", "topic-pin"));
+      const more = el("button", "topic-more", "⋯");
+      more.setAttribute("aria-label", title(g) + " 的会话菜单");
+      const show = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const r = more.getBoundingClientRect();
+        topicMenu(g, r.right - 26, r.bottom);
+      };
+      row.oncontextmenu = show;
+      more.onclick = show;
       row.append(info, time);
       row.title = title(g);
       row.onclick = () => {
+        const returning = document.body.classList.contains("topic-list");
+        if (returning && g.tid === tid) {
+          divider = firstUnread()?.unread_pid;
+          signature = "";
+        }
         document.body.classList.remove("topic-list");
         if (tid === g.tid && loaded === tid) {
+          if (returning) messages(false);
           goLatest();
           return;
         }
+        clearFilter();
         tid = g.tid;
         sidebar();
         loadFeedHead(true);
       };
-      nav.append(row);
+      const wrap = el("div", "topic-wrap");
+      wrap.append(row, more);
+      nav.append(wrap);
     }
     header();
   }
@@ -276,6 +319,7 @@ function createConversations() {
     $("earlier").hidden = !state.feedHasMore || !state.feed.length;
     $("earlier").disabled = state.feedLoading;
     for (const id of ["thread-users", "thread-settings", "thread-link"]) $(id).hidden = !group;
+    controls();
     if (!group) return;
     const owner = group.members.find((s) => s.id === group.owner_id);
     $("thread-leader").hidden = !owner;
@@ -283,31 +327,131 @@ function createConversations() {
     $("thread-link").href = "https://bbs.nga.cn/read.php?tid=" + tid;
   }
 
+  function firstUnread() {
+    return current()
+      ?.members.filter((s) => s.unread_pid)
+      .sort((a, b) => a.unread_ts - b.unread_ts || a.unread_pid - b.unread_pid)[0];
+  }
+
+  function controls() {
+    if (!active || panel.open) return;
+    const first = firstUnread();
+    const node = first && feed.querySelector('[data-pid="' + first.unread_pid + '"]');
+    up.hidden =
+      !first ||
+      !!filter ||
+      !loaded ||
+      !unread(current()) ||
+      (node
+        ? node.getBoundingClientRect().top >= body.getBoundingClientRect().top - 2
+        : !state.feedHasMore || first.unread_ts > state.feed.at(-1)?.ts);
+    if (!up.hidden) {
+      const count = unread(current());
+      up.textContent = "↑ " + (count > 99 ? "99+" : count) + " 条未读消息";
+      up.title = "定位到首条未读，共 " + count + " 条未读消息";
+    }
+    jump.hidden = !tid || (!newer && nearBottom());
+    jump.classList.toggle("hot", pending > 0);
+    jump.textContent = pending ? "↓ " + pending + " 条新消息" : "↓ 回到最新";
+    $("end-filter").hidden = !filter;
+    $("thread-hint").textContent = filter ? "仅看 " + filter.display_name : "点击楼层可查看原帖";
+  }
+
+  function clearFilter() {
+    filter = restorePoint = null;
+  }
+
   function goLatest() {
     if (newer || state.feedLoading) return load("open");
     pinned = true;
+    pending = 0;
     body.scrollTop = body.scrollHeight;
-    jump.hidden = true;
+    controls();
     scheduleRead();
+  }
+
+  function position(pid, offset, highlight) {
+    const node = feed.querySelector('[data-pid="' + pid + '"]');
+    if (!node) return;
+    const line = node.previousElementSibling;
+    const focus =
+      !highlight && offset == null && line?.classList.contains("unread-divider") ? line : node;
+    body.scrollTop +=
+      focus.getBoundingClientRect().top -
+      body.getBoundingClientRect().top -
+      (offset ?? (highlight ? Math.max(18, body.clientHeight * 0.32) : 18));
+    pinned = !newer && nearBottom();
+    if (highlight) {
+      node.classList.add("located");
+      const label = el("span", "located-label", "已定位到此回复");
+      node.querySelector(".chat-main").append(label);
+      setTimeout(() => {
+        node.classList.remove("located");
+        label.remove();
+      }, 3000);
+    }
+    controls();
+    scheduleRead();
+  }
+
+  async function locate(thread, pid, highlight = true, offset) {
+    if (!thread || !pid) return;
+    if ($("drawer").open) closeDrawer();
+    if (panel.open) {
+      panel.addEventListener("close", () => locate(thread, pid, highlight, offset), { once: true });
+      panel.close();
+      return;
+    }
+    document.body.classList.remove("topic-list");
+    target = { tid: thread, pid, highlight, offset };
+    clearFilter();
+    if (!active) return setMode(true);
+    if (!groups.has(thread)) await loadSubs();
+    if (!groups.has(thread)) {
+      target = null;
+      toast("该主题已不在订阅列表中", "bad");
+      return;
+    }
+    tid = thread;
+    sidebar();
+    return load("open");
+  }
+
+  function fromHash() {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const thread = Number(params.get("tid")),
+      pid = Number(params.get("pid"));
+    if (![thread, pid].every((n) => Number.isSafeInteger(n) && n > 0)) return;
+    history.replaceState(null, "", location.pathname + location.search);
+    return { tid: thread, pid, highlight: true };
   }
 
   async function load(action) {
     if (!active) return;
     if (loaded !== tid) action = "open";
-    if (action !== "open" && state.feedLoading) return;
-    const older = action === "older";
-    const forward = action === "newer";
     const opening = action === "open";
+    if (!opening && state.feedLoading) return;
+    const older = action === "older",
+      forward = action === "newer";
     if ((older && !state.feedHasMore) || (forward && !newer)) return;
     const revision = ++state.feedRevision;
+    const aim = opening ? target : null;
     if (opening) {
+      target = null;
+      if (aim && aim.tid !== tid) {
+        toast("该主题已不在订阅列表中", "bad");
+        return load("open");
+      }
+      if (loaded !== tid || !divider || (aim && !aim.highlight && aim.offset == null))
+        divider = firstUnread()?.unread_pid;
       loaded = tid;
       latestIds.clear();
+      pending = 0;
       signature = "";
       state.feed = [];
       state.feedHasMore = false;
       newer = false;
-      pinned = true;
+      pinned = !aim;
       feed.replaceChildren();
       jump.hidden = true;
     }
@@ -315,6 +459,8 @@ function createConversations() {
     header();
     if (!tid) return;
     const params = new URLSearchParams({ tid, limit: FEED_PAGE + 1 });
+    if (filter) params.set("subscription_id", filter.id);
+    if (aim) params.set("around", aim.pid);
     if (older) params.set("before", state.feed.at(-1).cursor);
     if (forward) params.set("after", state.feed[0].cursor);
     try {
@@ -322,8 +468,18 @@ function createConversations() {
       if (revision !== state.feedRevision) return;
       const more = result.length > FEED_PAGE;
       const page = forward ? result.slice(-FEED_PAGE) : result.slice(0, FEED_PAGE);
-      let bottom = opening;
-      if (older) {
+      let bottom = opening && !aim;
+      if (aim) {
+        if (!result.some((n) => n.pid === aim.pid)) {
+          toast("该回复已删除或不在当前订阅时间内", "bad");
+          return load("open");
+        }
+        state.feed = result;
+        state.feedHasMore = result.at(-1).has_older;
+        newer = result[0].has_newer;
+        latestIds = new Set(current().members.map((s) => s.pid));
+        lastHeadRefresh = 0;
+      } else if (older) {
         const combined = state.feed.concat(page);
         newer ||= combined.length > windowSize;
         state.feed = combined.slice(-windowSize);
@@ -333,23 +489,32 @@ function createConversations() {
         state.feedHasMore ||= combined.length > windowSize;
         state.feed = combined.slice(0, windowSize);
         newer = more;
+        if (!newer) pending = 0;
       } else {
-        const arrived = opening ? [] : page.filter((n) => !latestIds.has(n.pid));
+        lastHeadRefresh = Date.now();
+        const known = page.findIndex((n) => latestIds.has(n.pid));
+        const arrived = opening ? [] : page.slice(0, known < 0 ? page.length : known);
         latestIds = new Set(page.map((n) => n.pid));
         if (arrived.length) {
-          bottom = true;
           maybeBrowserNotify(arrived);
+          bottom = pinned && !newer;
+          if (!bottom) {
+            pending += arrived.length;
+            newer = true;
+          }
         }
-        if (bottom || !more) {
+        if (bottom) {
+          if (!opening && !divider) divider = firstUnread()?.unread_pid;
           state.feed = page;
           state.feedHasMore = more;
           newer = false;
         } else if (!newer) {
-          // Refresh metadata without discarding already loaded history.
-          state.feed = page.concat(state.feed.slice(FEED_PAGE));
+          state.feed = more ? page.concat(state.feed.slice(FEED_PAGE)) : page;
+          state.feedHasMore = more && (state.feedHasMore || state.feed.length === FEED_PAGE);
         }
       }
       messages(bottom);
+      if (aim) position(aim.pid, aim.offset, aim.highlight);
     } catch (err) {
       if (revision === state.feedRevision) {
         if (opening) loaded = null;
@@ -361,6 +526,125 @@ function createConversations() {
         header();
       }
     }
+  }
+
+  function topicMenu(g, x, y) {
+    readingMenu(x, y, [
+      [
+        g.pinned ? "取消置顶" : "置顶会话",
+        "M5 3h14l-3 4v5l4 3H4l4-3V7ZM12 15v7",
+        async () => {
+          await api("/api/threads/" + g.tid, {
+            method: "PATCH",
+            body: JSON.stringify({ pinned: !g.pinned }),
+          });
+          await loadSubs();
+        },
+      ],
+      ["标为已读", "m3 12 5 5 12-12M13 17l8-8", () => markAll(g.tid), !unread(g)],
+    ]);
+  }
+
+  async function markAll(thread, undo) {
+    try {
+      const result = await post(
+        "/api/threads/" + thread + "/read-all" + (undo ? "?undo=" + encodeURIComponent(undo) : ""),
+      );
+      await loadSubs();
+      if (active && tid === thread) {
+        divider = undo ? firstUnread()?.unread_pid : null;
+        if (!undo) pending = 0;
+        const anchor = [...feed.querySelectorAll("article")].find(
+          (a) => a.getBoundingClientRect().bottom > body.getBoundingClientRect().top,
+        );
+        if (undo && anchor && !filter) {
+          await locate(
+            thread,
+            Number(anchor.dataset.pid),
+            false,
+            anchor.getBoundingClientRect().top - body.getBoundingClientRect().top,
+          );
+        } else {
+          for (const n of state.feed) {
+            if (!undo) n.read_at ||= result.stamp;
+            else if (n.read_at === undo) n.read_at = null;
+          }
+          messages(false);
+        }
+      }
+      if (result.marked)
+        toast(
+          undo ? "已撤销" : "已将本帖标为已读",
+          "",
+          undo ? null : () => markAll(thread, result.stamp),
+        );
+    } catch (e) {
+      toast(e.message, "bad");
+    }
+  }
+
+  function restoreFilter() {
+    if (!restorePoint) return;
+    const { pid, offset } = restorePoint;
+    clearFilter();
+    if (pid) locate(tid, pid, false, offset);
+    else load("open");
+  }
+
+  function bindMessageMenu(bubble, n) {
+    function show(x, y) {
+      const sub = current()?.members.find((s) => s.id === n.subscription_id);
+      if (!sub) return;
+      const copy = async (text) => {
+        await navigator.clipboard.writeText(text);
+        toast("已复制");
+      };
+      readingMenu(x, y, [
+        [
+          "复制回复内容",
+          "M8 8h12v13H8zM16 5V3H4v13h2",
+          () => copy(n.content || n.quote_text || ""),
+        ],
+        [
+          "复制楼层链接",
+          "M9 15l6-6M7 11l-2 2a4 4 0 0 0 6 6l2-2M11 7l2-2a4 4 0 0 1 6 6l-2 2",
+          () => copy(n.url),
+          !n.url,
+        ],
+        [
+          "在 NGA 中查看",
+          "M14 4h6v6m0-6L10 14M9 5H4v15h15v-5",
+          () => window.open(n.url, "_blank", "noopener,noreferrer"),
+          !n.url,
+        ],
+        null,
+        [
+          filter ? "取消筛选" : "只看该用户",
+          "M16 8a4 4 0 1 0-8 0 4 4 0 0 0 8 0M4 21a8 8 0 1 1 16 0",
+          () => {
+            if (filter) return restoreFilter();
+            restorePoint = {
+              pid: n.pid,
+              offset:
+                bubble.closest("article").getBoundingClientRect().top -
+                body.getBoundingClientRect().top,
+            };
+            filter = sub;
+            load("open");
+          },
+        ],
+        ["查看用户楼层", "M4 5h16M4 12h16M4 19h16", () => openDrawer(sub)],
+      ]);
+    }
+    bubble.oncontextmenu = (e) => {
+      e.preventDefault();
+      show(e.clientX, e.clientY);
+    };
+    let timer;
+    bubble.onpointerdown = (e) => {
+      if (e.pointerType === "touch") timer = setTimeout(() => show(e.clientX, e.clientY), 520);
+    };
+    bubble.onpointerup = bubble.onpointercancel = bubble.onpointermove = () => clearTimeout(timer);
   }
 
   function settings(mode, subId) {
@@ -382,7 +666,6 @@ function createConversations() {
       ["#a24d40", "砖红"],
       ["#486483", "青灰"],
     ];
-    const displayedColor = (s) => (s.color || colors[s.id % colors.length]).toLowerCase();
     const crown = "M3 6l5 5 4-7 4 7 5-5-2 11H5ZM6 20h12";
     const pen = "m4 16 12-12a2 2 0 0 1 4 4L8 20l-5 1ZM14 6l4 4";
     let busy = false;
@@ -786,8 +1069,7 @@ function createConversations() {
     const name = sub?.display_name || n.author_name || "UID " + n.author_uid;
     const mine = n.subscription_id === current().owner_id;
     const row = el("article", mine ? "chat-msg mine" : "chat-msg");
-    row.dataset.pid = n.pid;
-    if (!n.read_at) row.dataset.unread = "true";
+    receipts.tag(row, n);
     const meta = el("div", "chat-meta");
     meta.append(el("b", "", name));
     if (mine) meta.append(el("span", "owner-tag", "题主"));
@@ -802,12 +1084,13 @@ function createConversations() {
       meta.append(link);
     }
     const bubble = el("div", "bubble");
+    bindMessageMenu(bubble, n);
     appendContent(bubble, n.content || "");
     if (n.quote_text) bubble.prepend(el("blockquote", "", n.quote_text));
     const main = el("div", "chat-main");
     main.append(meta, bubble);
     const edit = el("button", "avatar", Array.from(name.trim())[0] || "?");
-    edit.style.backgroundColor = sub?.color || colors[n.subscription_id % colors.length];
+    edit.style.backgroundColor = sub ? displayedColor(sub) : colors[n.subscription_id % colors.length];
     edit.title = "编辑订阅 · " + name;
     edit.setAttribute("aria-label", edit.title);
     edit.setAttribute("aria-haspopup", "dialog");
@@ -827,6 +1110,8 @@ function createConversations() {
     }
     const key = JSON.stringify([
       tid,
+      divider,
+      filter?.id,
       current()?.owner_id,
       current()?.members.map((s) => [s.display_name, s.color]),
       state.feed.map((n) => [
@@ -852,23 +1137,55 @@ function createConversations() {
       [...feed.querySelectorAll("article")].find((a) => a.getBoundingClientRect().bottom > top);
     const offset = anchor && anchor.getBoundingClientRect().top;
     header();
-    const fragment = document.createDocumentFragment();
-    let day = "";
+    // Preserve nodes for unchanged posts, including loaded images and text selections.
+    const existing = new Map(
+      [...feed.querySelectorAll("article")].map((node) => [node.dataset.pid, node]),
+    );
+    let cursor = feed.firstChild,
+      day = "";
+    function place(node) {
+      if (node !== cursor) feed.insertBefore(node, cursor);
+      cursor = node.nextSibling;
+    }
     for (const n of [...state.feed].reverse()) {
       const d = n.ts ? new Date(n.ts * 1000) : new Date(n.created_at);
       if (day !== d.toDateString()) {
         day = d.toDateString();
-        fragment.append(
-          el(
-            "div",
-            "chat-day",
-            day === new Date().toDateString() ? "今天" : d.toLocaleDateString("zh-CN"),
-          ),
+        const label = day === new Date().toDateString() ? "今天" : d.toLocaleDateString("zh-CN");
+        place(
+          cursor?.classList.contains("chat-day") && cursor.textContent === label
+            ? cursor
+            : el("div", "chat-day", label),
         );
       }
-      fragment.append(message(n, d));
+      if (!filter && n.pid === divider)
+        place(
+          cursor?.classList.contains("unread-divider")
+            ? cursor
+            : el("div", "unread-divider", "以下是新消息"),
+        );
+      const sub = current().members.find((s) => s.id === n.subscription_id);
+      const stamp = JSON.stringify([
+        n.floor_no,
+        n.url,
+        n.content,
+        n.quote_text,
+        sub?.display_name,
+        sub?.color,
+        current().owner_id,
+      ]);
+      let node = existing.get(String(n.pid));
+      if (!node || node.renderKey !== stamp) node = message(n, d);
+      node.renderKey = stamp;
+      if (n.read_at) delete node.dataset.unread;
+      else node.dataset.unread = "true";
+      place(node);
     }
-    feed.replaceChildren(fragment);
+    while (cursor) {
+      const next = cursor.nextSibling;
+      cursor.remove();
+      cursor = next;
+    }
     pinned = follow;
     if (follow) body.scrollTop = body.scrollHeight;
     else if (anchor) {
@@ -879,63 +1196,17 @@ function createConversations() {
     scheduleRead();
   }
 
-  function scheduleRead() {
-    if (!active) return;
-    clearTimeout(readTimer);
-    readTimer = setTimeout(readVisible, 350);
-  }
-
-  async function readVisible() {
-    if (
-      !active ||
-      !tid ||
-      loaded !== tid ||
-      reading ||
-      document.hidden ||
-      !body.clientHeight ||
-      document.querySelector("dialog[open],.modal-root:not([hidden]),#guide:not([hidden])")
-    )
-      return;
-    const bounds = body.getBoundingClientRect();
-    const nodes = [...feed.querySelectorAll("[data-unread]")]
-      .filter((node) => {
-        const r = node.getBoundingClientRect();
-        return (
-          Math.min(r.bottom, bounds.bottom) - Math.max(r.top, bounds.top) >=
-          Math.min(40, r.height / 2)
-        );
-      })
-      .slice(0, 200);
-    if (!nodes.length) return;
-    const target = tid;
-    const pids = nodes.map((node) => Number(node.dataset.pid));
-    reading = true;
-    try {
-      await post("/api/threads/" + target + "/read", { pids });
-      if (!active || tid !== target) {
-        scheduleRead();
-        return;
-      }
-      if (!panel.open) for (const node of nodes) delete node.dataset.unread;
-      for (const n of state.feed) {
-        if (n.read_at || !pids.includes(n.pid)) continue;
-        n.read_at = true;
-        const s = state.subs.find((s) => s.id === n.subscription_id);
-        if (s?.unread) s.unread--;
-      }
-      sidebar();
-    } catch (err) {
-      toast(err.message, "bad");
-    } finally {
-      reading = false;
-    }
-  }
-
   function init() {
     try {
       active = localStorage.getItem("nga-view") === "chat";
     } catch {}
-    document.body.classList.toggle("topic-list", active && narrow.matches);
+    target = fromHash();
+    if (target) active = true;
+    window.addEventListener("hashchange", () => {
+      const t = fromHash();
+      if (t) locate(t.tid, t.pid);
+    });
+    document.body.classList.toggle("topic-list", active && narrow.matches && !target);
     layout();
     for (const b of document.querySelectorAll(".mode-tabs button"))
       b.prepend(icon(icons[b.dataset.i]));
@@ -982,12 +1253,17 @@ function createConversations() {
     $("earlier").onclick = () => load("older");
     jump.textContent = "↓ 回到最新";
     jump.onclick = goLatest;
+    up.onclick = () => {
+      const first = firstUnread();
+      if (first) locate(tid, first.unread_pid, false);
+    };
+    $("end-filter").onclick = restoreFilter;
     body.addEventListener(
       "scroll",
       () => {
         if (!active || !body.clientHeight || !state.feed.length) return;
         pinned = !newer && nearBottom();
-        jump.hidden = pinned;
+        controls();
         scheduleRead();
         if (state.feedLoading || body.scrollHeight <= body.clientHeight) return;
         if (body.scrollTop < 100 && state.feedHasMore) load("older");
@@ -1009,8 +1285,22 @@ function createConversations() {
 
   return {
     init,
+    art,
+    displayedColor,
+    get threadId() {
+      return tid;
+    },
+    locate,
     sidebar,
     notifyOthers,
+    canSkipRefresh() {
+      if (!active || !loaded || loaded !== tid || !state.feed.length || filter) return false;
+      return (
+        Date.now() - lastHeadRefresh < 59000 &&
+        latestIds.has(current()?.latest.pid) &&
+        !state.feed.some((n) => !n.floor_no)
+      );
+    },
     load,
     get active() {
       return active;

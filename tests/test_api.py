@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO
@@ -157,6 +158,56 @@ def test_multiple_subscriptions_export_one_file_each(client, file_format):
         if file_format == "xlsx":
             with ZipFile(BytesIO(archive.read(first_entry))) as workbook:
                 assert "xl/worksheets/sheet1.xml" in workbook.namelist()
+
+
+def test_thread_export_selection_and_preview(client):
+    store = client.app.state.nga.store
+    a, b, c = [store.upsert_subscription(101, uid, alias=name, title="原题")
+               for uid, name in [(22, "甲"), (33, "乙"), (44, "丙")]]
+    store.update_thread_view(101, {"label": "讨论/区"})
+    for i in range(12):
+        sub = (a, b, c)[i % 3]
+        store.record_post(sub.id, Floor(100 + i, i, sub.author_uid, "", 10 + i // 2, str(i)))
+    root = "/api/subscriptions/export"
+    options = client.get(root + "/options").json()
+    assert [item["total"] for item in options] == [4, 4, 4]
+    body = {"format": "json", "subscription_ids": [b.id, a.id, b.id], "group_by": "thread"}
+    response = client.post(root, json=body)
+    assert _download_name(response).startswith("NGA提醒助手_讨论_区_")
+    data = response.json()
+    assert data["thread"] == {"tid": 101, "label": "讨论/区", "title": "原题"}
+    assert [s["author_uid"] for s in data["subscriptions"]] == [33, 22]
+    assert [r["pid"] for r in data["replies"]] == [100, 101, 103, 104, 106, 107, 109, 110]
+    assert data["replies"][0]["name"] == "甲"
+    assert data["replies"][1]["author_uid"] == 33
+    sample = client.post(root + "/preview", json=body).json()
+    assert sample[0]["data"]["replies"] == data["replies"][:5]
+
+    body["format"] = "xlsx"
+    sample = client.post(root + "/preview", json=body).json()
+    assert sample[0]["data"][0] == ["甲", "1970-01-01 00:00:10", "0"]
+    with ZipFile(BytesIO(client.post(root, json=body).content)) as workbook:
+        sheet = ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+        rows = sheet.findall(".//{*}row")
+        assert len(rows) == 9
+        assert all(len(row.findall("{*}c")) == 3 for row in rows)
+        assert [row.findtext(".//{*}t") for row in rows[1:]] == ["甲", "乙"] * 4
+
+
+def test_thread_archive_collisions_and_empty_files(client):
+    store = client.app.state.nga.store
+    ids = [store.upsert_subscription(t, 1, title="同名" if t < 3 else "").id for t in (1, 2, 3)]
+    body = {"format": "json", "subscription_ids": ids, "group_by": "thread"}
+    root = "/api/subscriptions/export"
+    response = client.post(root, json=body)
+    assert _download_name(response).endswith(".zip")
+    with ZipFile(BytesIO(response.content)) as z:
+        assert [name.split("_")[1] for name in z.namelist()] == ["同名", "同名（2）", "主题 3"]
+        assert all(json.loads(z.read(name))["replies"] == [] for name in z.namelist())
+    store.delete_subscription(ids[0])
+    for path in (root, root + "/preview"):
+        assert client.post(path, json=body).status_code == 404
+        assert client.post(path, json={**body, "group_by": "invalid"}).status_code == 422
 
 
 def test_export_rejects_missing_subscriptions_and_invalid_requests(client):

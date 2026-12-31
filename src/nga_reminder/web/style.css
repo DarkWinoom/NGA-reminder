@@ -1144,64 +1144,6 @@ svg {
 }
 .modal-foot .spacer { flex: 1 1 auto; }
 
-.export-list-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-.export-list-head .field-label { margin: 0; }
-.export-options {
-  max-height: min(32vh, 260px);
-  overflow-y: auto;
-  border: 1px solid var(--glass-line-2);
-  border-radius: var(--radius-sm);
-}
-.export-options:empty { display: none; }
-.export-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  cursor: pointer;
-}
-.export-option + .export-option { border-top: 1px solid var(--glass-line); }
-.export-option:hover, .export-option:focus-within { background: var(--glass-2); }
-.export-option input {
-  appearance: none;
-  margin: 0;
-  width: 17px;
-  height: 17px;
-  flex: none;
-  display: grid;
-  place-content: center;
-  border: 1px solid var(--glass-line-2);
-  border-radius: 4px;
-  background: var(--glass-2);
-  cursor: inherit;
-}
-.export-option input:checked { border-color: var(--accent); background: var(--accent); }
-.export-option input:checked::after {
-  content: "";
-  width: 8px;
-  height: 5px;
-  border: solid var(--on-grad);
-  border-width: 0 0 2px 2px;
-  transform: translateY(-1px) rotate(-45deg);
-}
-.export-option input:focus-visible { outline: none; box-shadow: var(--ring); }
-.export-option-info { min-width: 0; }
-.export-option-info > span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.export-option-title { font-size: 13px; font-weight: 650; }
-.export-option-meta, .export-count { color: var(--muted); font-size: 12px; }
-#export-format { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-
 /* ============================== 表单 ============================== */
 
 .field { display: block; margin-top: 14px; }

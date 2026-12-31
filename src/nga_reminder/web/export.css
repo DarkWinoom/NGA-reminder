@@ -1,0 +1,764 @@
+#modal-export {
+  color: var(--ink);
+  background: var(--paper);
+  width: min(902px, 96vw);
+  max-width: none;
+  max-height: 94dvh;
+  display: none;
+  flex-direction: column;
+  padding: 0;
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 22px 80px #0b102a3b;
+  --tint: #f7f8fc;
+  --hover: #f1f3fb;
+  --green: #158460;
+  --mint: #e1f5ec;
+  --gold: #aa651a;
+  --honey: #fff1d8;
+}
+[data-theme="dark"] #modal-export {
+  --tint: #1a1d32;
+  --hover: #2b2f4d;
+  --green: #7eddba;
+  --mint: #1d443c;
+  --gold: #ffcb83;
+  --honey: #523c28;
+}
+#modal-export[open] {
+  display: flex;
+}
+#modal-export::backdrop {
+  background: #12193768;
+  backdrop-filter: blur(3.5px);
+}
+#ex-error {
+  padding: 5px 22px;
+  color: var(--bad);
+  font-size: 13px;
+}
+#modal-export button:not(:disabled):hover {
+  color: var(--ac);
+  background-color: var(--hover);
+}
+#modal-export button.primary:not(:disabled):hover {
+  color: white;
+  background-color: #484cca;
+}
+#modal-export .label:hover {
+  background: none;
+}
+#modal-export #ex-list .label {
+  padding: 0;
+}
+#modal-export button {
+  line-height: 1.55;
+}
+#modal-export .ico.json {
+  color: var(--ac);
+  background: var(--soft);
+}
+#modal-export .ico.zip {
+  color: var(--gold);
+  background: var(--honey);
+}
+#modal-export .row .thumb {
+  stroke: none;
+}
+#modal-export .child .info small {
+  flex: none;
+}
+#modal-export .row > small {
+  white-space: nowrap;
+}
+#modal-export .file b {
+  font-weight: 550;
+}
+#modal-export td {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#modal-export td:first-child {
+  min-width: 78px;
+}
+#modal-export aside {
+  overflow: auto;
+}
+@media (max-width: 760px) {
+  #modal-export {
+    width: min(96vw, 500px);
+  }
+}
+#modal-export button,
+#modal-export input {
+  line-height: 1.55;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+}
+#modal-export button {
+  cursor: pointer;
+  border-radius: 0;
+  justify-content: flex-start;
+}
+#modal-export button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+#modal-export button:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 1px;
+}
+#modal-export button:not(:disabled):hover {
+  filter: brightness(0.96);
+}
+#modal-export [hidden] {
+  display: none !important;
+}
+#modal-export svg {
+  height: 18px;
+  width: 18px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  flex: none;
+  vertical-align: middle;
+}
+#modal-export header,
+#modal-export footer,
+#modal-export .flex,
+#modal-export .file,
+#modal-export .row,
+#modal-export .two,
+#modal-export .mode,
+#modal-export button,
+#modal-export .search,
+#modal-export .ico {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#modal-export .between {
+  justify-content: space-between;
+}
+#modal-export header,
+#modal-export footer {
+  flex: none;
+  padding: 17px 24px;
+}
+#modal-export header {
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+}
+#modal-export header h1 {
+  font-size: 19px;
+  letter-spacing: 0.3px;
+  margin: 0;
+}
+#modal-export .ico {
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  background: var(--soft);
+  color: var(--ac);
+  border-radius: 10px;
+  flex: none;
+}
+#modal-export .ico svg {
+  width: 21px;
+  height: 21px;
+}
+#modal-export .aux {
+  margin-left: auto;
+}
+#modal-export .x {
+  width: 30px;
+  height: 30px;
+  justify-content: center;
+  color: var(--mut);
+  border-radius: 6px;
+}
+#modal-export .x:hover,
+#modal-export .more:hover {
+  background: var(--hover);
+  color: var(--ac);
+}
+#modal-export .content {
+  display: grid;
+  grid-template-columns: 56% 44%;
+  min-height: 0;
+  overflow: auto;
+}
+#modal-export .left,
+#modal-export aside {
+  padding: 21px 24px;
+  min-width: 0;
+}
+#modal-export .left {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+#modal-export aside {
+  border-left: 1px solid var(--line);
+  background: var(--tint);
+}
+#modal-export .mode {
+  padding: 4px;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  gap: 2px;
+  border-radius: 10px;
+}
+#modal-export .mode button {
+  flex: 1;
+  height: 34px;
+  justify-content: center;
+  border-radius: 7px;
+  font-weight: 500;
+  color: var(--mut);
+}
+#modal-export .mode [aria-pressed="true"] {
+  color: var(--ac);
+  background: var(--paper);
+  font-weight: 600;
+  box-shadow: 0 1px 5px #14194920;
+}
+#modal-export .search {
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  color: var(--mut);
+  gap: 7px;
+}
+#modal-export .search:focus-within {
+  border-color: var(--ac);
+}
+#modal-export .search input {
+  box-shadow: none;
+  border-radius: 0;
+  outline: 0;
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+}
+#modal-export .search input::placeholder {
+  color: var(--mut);
+}
+#modal-export .link {
+  color: var(--ac);
+  font-size: 13px;
+  padding: 4px;
+  white-space: nowrap;
+}
+#modal-export .link:hover {
+  text-decoration: underline;
+}
+#modal-export #ex-list {
+  height: 318px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  margin: 0 -6px;
+  padding: 0 6px;
+}
+#modal-export .group {
+  border-bottom: 1px solid var(--line);
+  padding: 3px 0;
+}
+#modal-export .group:last-child {
+  border: none;
+}
+#modal-export .row {
+  border-radius: 7px;
+  min-height: 59px;
+  padding: 7px 6px;
+  gap: 11px;
+}
+#modal-export .row:hover {
+  background: var(--hover);
+}
+#modal-export .check {
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid #a9b3cc;
+  border-radius: 5px;
+  justify-content: center;
+  flex: none;
+  cursor: pointer;
+}
+#modal-export .check svg {
+  stroke-width: 2.6;
+  width: 14px;
+}
+#modal-export .check.sel,
+#modal-export .check.part {
+  border-color: #5a5ee1;
+  background: #5a5ee1;
+  color: white;
+}
+#modal-export .row .label {
+  flex: 1;
+  text-align: left;
+  min-width: 0;
+  gap: 11px;
+}
+#modal-export .thumb,
+#modal-export .avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  flex: none;
+}
+#modal-export .avatar {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: white;
+  font-weight: 600;
+}
+#modal-export .info {
+  min-width: 0;
+  display: block;
+}
+#modal-export .info b,
+#modal-export .info small,
+#modal-export .file b,
+#modal-export .file small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#modal-export .info b {
+  font-weight: 600;
+  font-size: 14px;
+}
+#modal-export small,
+#modal-export .muted {
+  font-size: 12px;
+  color: var(--mut);
+}
+#modal-export .more {
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--mut);
+  border-radius: 6px;
+}
+#modal-export .more svg {
+  width: 16px;
+}
+#modal-export .child {
+  margin-left: 27px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+#modal-export .child .row {
+  min-height: 39px;
+  padding: 4px 9px;
+}
+#modal-export .child .avatar {
+  height: 25px;
+  width: 25px;
+  font-size: 12px;
+}
+#modal-export .child .info b {
+  font-size: 13px;
+  font-weight: 500;
+}
+#modal-export .child .info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#modal-export h2 {
+  font-size: 14px;
+  margin: 0 0 11px;
+}
+#modal-export .two {
+  gap: 10px;
+}
+#modal-export .two button {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: block;
+  text-align: left;
+  padding: 13px 12px 11px;
+  background: var(--paper);
+  border-radius: 9px;
+  border: 1px solid var(--line);
+}
+#modal-export .two button[aria-pressed="true"] {
+  border-color: var(--ac);
+  box-shadow: inset 0 0 0 0.5px var(--ac);
+  background: var(--soft);
+}
+#modal-export .two b {
+  font:
+    600 15px "Segoe UI",
+    sans-serif;
+}
+#modal-export .two small {
+  display: block;
+  margin-top: 8px;
+}
+#modal-export .two .ico,
+#modal-export .file .ico {
+  width: 27px;
+  height: 29px;
+  border-radius: 6px;
+  background: var(--mint);
+  color: var(--green);
+}
+#modal-export .ico.json {
+  color: var(--ac);
+  background: var(--soft);
+}
+#modal-export .ico.zip {
+  color: var(--gold);
+  background: var(--honey);
+}
+#modal-export .two [aria-pressed="true"] .json {
+  background: var(--paper);
+}
+#modal-export .radio {
+  position: absolute;
+  right: 11px;
+  top: 19px;
+  width: 14px;
+  height: 14px;
+  border: 1px solid #aab4cb;
+  border-radius: 50%;
+}
+#modal-export [aria-pressed="true"] .radio {
+  border: 4px solid #5a5ee1;
+  background: white;
+}
+#modal-export #ex-preview {
+  margin-top: 25px;
+}
+#modal-export #ex-preview h2 {
+  margin: 0;
+}
+#modal-export #ex-files {
+  border-radius: 9px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  margin-top: 10px;
+  max-height: 190px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#modal-export .file {
+  padding: 14px 12px;
+  gap: 10px;
+  min-width: 0;
+}
+#modal-export .file b {
+  font-size: 13px;
+  font-weight: 550;
+}
+#modal-export .file small {
+  margin-top: 1px;
+}
+#modal-export .tree {
+  padding: 0 12px 10px 22px;
+}
+#modal-export .tree .file {
+  border-left: 1px solid var(--line);
+  padding: 5px 0 6px 14px;
+  position: relative;
+}
+#modal-export .tree .file:before {
+  content: "";
+  width: 10px;
+  border-top: 1px solid var(--line);
+  position: absolute;
+  left: 0;
+  top: 50%;
+}
+#modal-export .tree .ico {
+  width: 20px;
+  height: 22px;
+}
+#modal-export .tree .ico svg {
+  width: 15px;
+}
+#modal-export .tree b {
+  font-weight: 400;
+}
+#modal-export .note {
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--mut);
+  margin: 13px 0;
+  display: flex;
+  align-items: start;
+  gap: 6px;
+}
+#modal-export .note svg {
+  width: 15px;
+  margin-top: 2px;
+}
+#modal-export footer {
+  border-top: 1px solid var(--line);
+  gap: 10px;
+}
+#modal-export footer button,
+#modal-export .primary {
+  padding: 9px 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  justify-content: center;
+  font-size: 14px;
+}
+#modal-export .primary {
+  background: #585ce0;
+  border-color: #585ce0;
+  color: white;
+  font-weight: 500;
+}
+#modal-export .primary:hover {
+  background: #484cca;
+}
+#modal-export #ex-total {
+  font-size: 13px;
+  color: var(--mut);
+  margin-right: auto;
+}
+#modal-export #ex-total strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+#modal-export .blank {
+  text-align: center;
+  padding: 30px;
+  color: var(--mut);
+  font-size: 13px;
+}
+#modal-export #ex-sample {
+  overflow: auto;
+  min-height: 295px;
+  padding: 22px 26px;
+}
+#modal-export table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+#modal-export td,
+#modal-export th {
+  padding: 12px;
+  text-align: left;
+  border: 1px solid var(--line);
+}
+#modal-export th {
+  background: var(--soft);
+}
+#modal-export tr:nth-child(even) {
+  background: var(--tint);
+}
+#modal-export pre {
+  font-size: 13px;
+  padding: 16px;
+  background: var(--tint);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 290px;
+  overflow: auto;
+}
+#modal-export #ex-back {
+  color: var(--ac);
+  margin-bottom: 17px;
+}
+#modal-export #ex-sample h2 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  #modal-export .content {
+    display: block;
+  }
+  #modal-export aside,
+  #modal-export .left {
+    padding: 14px 16px;
+  }
+  #modal-export aside {
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  #modal-export header,
+  #modal-export footer {
+    padding: 12px 15px;
+    gap: 7px;
+  }
+  #modal-export header h1 {
+    font-size: 17px;
+  }
+  #modal-export .two button {
+    padding: 9px;
+  }
+  #modal-export .radio {
+    top: 16px;
+  }
+  #modal-export #ex-list {
+    height: 224px;
+  }
+  #modal-export #ex-preview {
+    margin-top: 13px;
+  }
+  #modal-export .note {
+    margin: 8px 0 0;
+  }
+  #modal-export .left {
+    gap: 9px;
+  }
+  #modal-export footer button {
+    padding: 8px 11px;
+    font-size: 13px;
+  }
+  #modal-export #ex-total {
+    font-size: 12px;
+  }
+  #modal-export #ex-total strong {
+    display: block;
+  }
+  #modal-export .file {
+    padding: 10px;
+  }
+  #modal-export .row {
+    min-height: 52px;
+  }
+  #modal-export .child {
+    margin: 0 0 1px 13px;
+  }
+  #modal-export .child .row {
+    min-height: 33px;
+  }
+  #modal-export .two small {
+    margin-top: 4px;
+  }
+}
+#modal-export .file .info b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  line-height: 1.55;
+}
+#modal-export .file small {
+  margin-top: 4px;
+}
+#modal-export .file .info {
+  flex: 1;
+}
+#modal-export .tree .file {
+  align-items: flex-start;
+}
+#modal-export .tree .file:before {
+  top: 16px;
+}
+#modal-export .tree b {
+  font-size: 12px;
+}
+#modal-export #ex-files {
+  max-height: 212px;
+}
+#modal-export .thumb {
+  stroke: none;
+}
+#modal-export .two button small {
+  white-space: nowrap;
+}
+#modal-export .two [aria-pressed="true"] {
+  box-shadow: none;
+}
+@media (max-width: 760px) {
+  #modal-export .file .info b {
+    font-size: 12px;
+  }
+  #modal-export #ex-list {
+    height: 211px;
+  }
+  #modal-export .note {
+    font-size: 11px;
+  }
+  #modal-export .file small {
+    margin-top: 0;
+  }
+  #modal-export .two button small {
+    font-size: 11px;
+  }
+}
+
+#modal-export .check.sel:hover,
+#modal-export .check.part:hover {
+  background: #5056df;
+  color: #fff;
+}
+#modal-export .row .label {
+  justify-content: flex-start;
+}
+#modal-export .search .x {
+  width: 20px;
+}
+#modal-export .two .ico.json {
+  color: var(--ac);
+  background: var(--soft);
+}
+#modal-export .file .ico.zip {
+  color: var(--gold);
+  background: var(--honey);
+}
+#modal-export .row .avatar {
+  display: grid;
+  place-items: center;
+  color: white;
+}
+#modal-export td:nth-child(2) {
+  min-width: 110px;
+}
+#modal-export .child .row .info {
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+#modal-export footer #ex-download {
+  white-space: nowrap;
+}
+#modal-export #ex-sample {
+  max-height: 65dvh;
+}
+#modal-export td,
+#modal-export th {
+  font-size: 13px;
+}
+#modal-export th {
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  #modal-export td,
+  #modal-export th {
+    padding: 7px 5px;
+    font-size: 12px;
+  }
+  #modal-export #ex-sample {
+    padding: 15px;
+  }
+  #modal-export .row {
+    gap: 7px;
+  }
+  #modal-export td:nth-child(2) {
+    min-width: 85px;
+  }
+}

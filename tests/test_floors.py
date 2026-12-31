@@ -467,3 +467,41 @@ def test_thread_settings_validate_owner_and_clear_on_delete(client):
     store.delete_subscription(b.id)
     new = store.upsert_subscription(11, 1)
     assert store.thread_details()[new.id]["label"] is None
+
+
+def test_thread_position_pin_and_read_undo(client):
+    store = client.app.state.nga.store
+    a = store.upsert_subscription(11, 1)
+    b = store.upsert_subscription(12, 2)
+    now = int(time.time()) + 10
+    for sub, ids in [(a, list(range(1, 82))), (b, [99])]:
+        for pid in ids:
+            store.record_post(sub.id, _post(pid, now), notified=True)
+        store.collect_posts(sub.id, ids)
+    url = "/api/threads/11"
+    assert client.patch(url, json={"pinned": True}).is_success
+    assert store.thread_details()[a.id]["pinned"]
+    assert not store.thread_details()[b.id]["pinned"]
+    anchor = "/api/notifications?tid=11&around="
+    page = client.get(anchor + "40").json()
+    assert [p["pid"] for p in page] == list(range(55, 24, -1))
+    assert page[0]["has_newer"] and page[-1]["has_older"]
+    assert client.get(anchor + "99").json() == []
+    assert not client.get(anchor + "1").json()[-1]["has_older"]
+    assert not client.get(anchor + "81").json()[0]["has_newer"]
+    posts = client.get(f"/api/subscriptions/{a.id}/posts?before={now}|32&limit=2").json()
+    assert [p["pid"] for p in posts] == [31, 30]
+    assert all(p["collected"] and p["notified"] for p in posts)
+    client.post(url + "/read", json={"pids": [1]})
+    assert store.thread_details()[a.id]["unread_pid"] == 2
+    batch = client.post(url + "/read-all").json()
+    assert batch["marked"] == 80
+    assert store.unread_count(b.id) == 1
+    store.record_post(a.id, _post(85, now), notified=True)
+    store.collect_posts(a.id, [85])
+    assert store.unread_count(a.id) == 1
+    undo = client.post(url + "/read-all", params={"undo": batch["stamp"]})
+    assert undo.json()["marked"] == 80
+    assert store.unread_count(a.id) == 81
+    assert store.thread_details()[a.id]["unread_pid"] == 2
+    assert client.post(url + "/read-all?undo=invalid").status_code == 400

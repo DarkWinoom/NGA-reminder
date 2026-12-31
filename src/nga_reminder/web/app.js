@@ -153,13 +153,18 @@ const ICON_MORE = "M12 6.2v.1M12 12v.1M12 17.8v.1";
 
 /* -------------------------------------------------------------- 轻提示 */
 
-function toast(message, kind = "") {
+function toast(message, kind = "", undo = null) {
   const host = $("toast-host");
   const node = el("div", `toast ${kind}`.trim());
   node.appendChild(icon(kind === "bad" ? ICON_BAD : ICON_OK));
   node.appendChild(el("span", "", message));
   host.appendChild(node);
-  setTimeout(() => node.remove(), kind === "bad" ? 6500 : 3800);
+  if (undo) {
+    const button = el("button", "undo-read", "撤销");
+    button.onclick = () => { node.remove(); undo(); };
+    node.append(button);
+  }
+  setTimeout(() => node.remove(), undo ? 6000 : kind === "bad" ? 6500 : 3800);
 }
 
 function setMsg(id, text, kind = "") {
@@ -274,6 +279,7 @@ const state = {
  */
 let bootReady = false;
 const FEED_PAGE = 30;
+const receipts = createReceipts();
 const conversations = createConversations();
 
 async function refreshStatus() {
@@ -483,7 +489,8 @@ function showBrowserNotification(title, body, url) {
     const note = new Notification(title, { body, tag: "nga-reminder" });
     note.onclick = () => {
       window.focus();
-      if (url) window.open(url, "_blank", "noopener");
+      if (url && url.tid) conversations.locate(url.tid, url.pid);
+      else if (url) window.open(url, "_blank", "noopener");
       note.close();
     };
   } catch (err) {
@@ -507,7 +514,7 @@ function maybeBrowserNotify(items) {
     showBrowserNotification(
       `${first.alias || first.author_name || "有人"} 在《${first.title || "主题"}》有新回复`,
       excerpt(first.content),
-      first.url || ""
+      first.tid ? first : first.url || ""
     );
     return;
   }
@@ -518,7 +525,7 @@ function maybeBrowserNotify(items) {
   showBrowserNotification(
     `NGA 提醒助手：${items.length} 条新回复`,
     items.length > 3 ? `${lines}\n……还有 ${items.length - 3} 条` : lines,
-    ""
+    first.tid ? first : ""
   );
 }
 
@@ -1239,6 +1246,15 @@ async function loadFeedHead(reset = false) {
     return;
   }
 
+  // The head poll only replaces the fetched pages. Avoid serializing or rebuilding
+  // the entire list (including scrolled history) when this prefix is unchanged.
+  if (!fresh && sawKnown && (collected.length === FEED_PAGE || collected.length === state.feed.length) &&
+      JSON.stringify(collected) === JSON.stringify(state.feed.slice(0, FEED_PAGE))) {
+    state.feedLoading = false;
+    paintFeedMeta();
+    receipts.schedule();
+    return;
+  }
   if (fresh || !sawKnown) {
     state.feed = collected;
     state.feedHasMore = hasMore;
@@ -1366,6 +1382,7 @@ function feedCard(n, isLatest = false) {
   const color = (sub && sub.color) || (n.color || "");
 
   const card = el("article", "msg");
+  receipts.tag(card, n);
   if (color) card.style.setProperty("--sub-color", color);
   if (isLatest) card.classList.add("msg-latest");
 
@@ -1432,34 +1449,54 @@ function feedCard(n, isLatest = false) {
 /* -------------------------------------------------------------- 抽屉 */
 
 let drawerRevision = 0;
-async function openDrawer(sub) {
+function openDrawer(sub) {
   const revision = ++drawerRevision;
   document.body.style.overflow = "hidden";
-  $("drawer-title").textContent = sub.title || `主题 ${sub.tid}`;
-  $("drawer-sub").textContent =
-    `${sub.display_name || `UID ${sub.author_uid}`} · tid=${sub.tid}`;
+  $("drawer-title").textContent = (sub.display_name || "UID " + sub.author_uid) + " 的楼层";
+  const title = sub.label || sub.title || "主题 " + sub.tid;
   const body = $("drawer-body");
-  body.innerHTML = "";
-  body.appendChild(el("p", "muted", "加载中…"));
-
+  const more = el("button", "more-floors", "加载中…");
+  $("drawer-sub").textContent = title;
+  body.replaceChildren(more);
   $("drawer").showModal();
-  let posts = [];
-  try {
-    posts = await api(`/api/subscriptions/${sub.id}/posts`);
-    if (revision !== drawerRevision) return;
-  } catch (err) {
-    if (revision !== drawerRevision) return;
-    body.innerHTML = "";
-    body.appendChild(el("p", "inline-msg bad", err.message));
-    return;
+  body.scrollTop = 0;
+  let cursor = "", count = 0, busy = false, done = false;
+  async function next() {
+    if (busy || done || revision !== drawerRevision) return;
+    busy = true;
+    more.disabled = true;
+    more.textContent = "加载中…";
+    try {
+      const query = new URLSearchParams({ limit: FEED_PAGE + 1, before: cursor });
+      const page = await api(`/api/subscriptions/${sub.id}/posts?${query}`);
+      if (revision !== drawerRevision) return;
+      done = page.length <= FEED_PAGE;
+      for (const p of page.slice(0, FEED_PAGE)) {
+        body.insertBefore(floorRow(p), more);
+        cursor = p.ts + "|" + p.pid;
+        count++;
+      }
+      $("drawer-sub").textContent = title + " · 已加载 " + count + " 条";
+      more.textContent = done ? (count ? "已显示全部楼层" : "暂无楼层") : "加载更早的楼层";
+      receipts.schedule();
+    } catch (err) {
+      more.textContent = err.message + " · 点击重试";
+    } finally {
+      busy = false;
+      more.disabled = done;
+    }
   }
+  more.onclick = next;
+  body.onscroll = () => {
+    if (body.scrollHeight - body.scrollTop - body.clientHeight < 100) next();
+  };
+  next();
 
-  body.innerHTML = "";
-  if (!posts.length) {
-    body.appendChild(el("p", "muted", "这个窗口里还没有抓到楼层。"));
-  }
-  for (const p of posts) {
+  function floorRow(p) {
     const floor = el("div", "floor");
+    if (p.notified && p.collected) {
+      receipts.tag(floor, { ...p, tid: sub.tid });
+    }
     const head = el("div", "floor-head");
     head.appendChild(timeEl(new Date(p.ts * 1000).toISOString()));
     if (p.floor_no > 0) {
@@ -1470,6 +1507,14 @@ async function openDrawer(sub) {
     link.href = p.url || `https://bbs.nga.cn/read.php?tid=${sub.tid}&pid=${p.pid}`;
     link.target = "_blank";
     link.rel = "noreferrer";
+    if (p.notified && p.collected) {
+      const find = el("button", "find-floor", "定位 ↗");
+      find.onclick = () => {
+        closeDrawer();
+        conversations.locate(sub.tid, p.pid);
+      };
+      head.append(find);
+    }
     head.appendChild(link);
     floor.appendChild(head);
 
@@ -1484,17 +1529,15 @@ async function openDrawer(sub) {
       quote.appendChild(document.createTextNode(p.quote_text));
       floor.appendChild(quote);
     }
-    body.appendChild(floor);
+    return floor;
   }
-
-  if (conversations.active) return;
-  await post(`/api/subscriptions/${sub.id}/read`).catch(() => {});
-  loadSubs();
 }
 
 function closeDrawer() {
   drawerRevision++;
+  $("drawer-body").onscroll = null;
   $("drawer").close();
+  receipts.schedule();
   if (!document.querySelector(".modal-root:not([hidden])")) {
     document.body.style.overflow = "";
   }
@@ -1653,95 +1696,6 @@ async function submitSubscription() {
     await loadFeedHead(true);
   } catch (err) {
     setMsg("add-msg", err.message, "bad");
-  }
-}
-
-/* ---------------------------------------------------------- 导出订阅 */
-
-let exportFormatTabs;
-let exportBusy = false;
-
-function exportChoices() {
-  return [...$("export-options").querySelectorAll("input")];
-}
-
-function updateExportSelection() {
-  const choices = exportChoices();
-  const count = choices.filter((input) => input.checked).length;
-  $("export-select-all").textContent = count === choices.length ? "取消全选" : "全选";
-  $("export-select-all").disabled = exportBusy;
-  $("export-count").textContent = count > 1 ? `已选 ${count} 项 · ZIP` : `已选 ${count} 项`;
-  $("export-download").disabled = exportBusy || count === 0;
-  $("export-download").textContent = exportBusy ? "正在导出…" : "下载";
-}
-
-function openExportModal() {
-  if (exportBusy) return;
-  const list = $("export-options");
-  list.replaceChildren();
-  for (const sub of state.subs) {
-    const option = el("label", "export-option");
-    const input = el("input");
-    input.type = "checkbox";
-    input.value = String(sub.id);
-    input.checked = state.subs.length === 1 || state.activeSubId === sub.id;
-    const info = el("span", "export-option-info");
-    const title = sub.title || `主题 ${sub.tid}`;
-    const name = sub.display_name || `UID ${sub.author_uid}`;
-    info.append(
-      el("span", "export-option-title", name),
-      el("span", "export-option-meta", title)
-    );
-    option.append(input, info);
-    list.append(option);
-  }
-  $("export-select-all").hidden = state.subs.length < 2;
-  $("export-empty").hidden = state.subs.length > 0;
-  $("export-format-field").hidden = state.subs.length === 0;
-  setMsg("export-msg", "");
-  updateExportSelection();
-  openModal("modal-export");
-  (list.querySelector("input") || $("modal-export").querySelector("button[data-close]")).focus();
-}
-
-async function downloadExport() {
-  const ids = exportChoices().filter((input) => input.checked).map((input) => Number(input.value));
-  if (exportBusy || !ids.length) return;
-  const format = exportFormatTabs.value;
-  exportBusy = true;
-  updateExportSelection();
-  setMsg("export-msg", "");
-  try {
-    const response = await request("/api/subscriptions/export", {
-      method: "POST",
-      body: JSON.stringify({
-        subscription_ids: ids,
-        format,
-        timezone_offset_minutes: -new Date().getTimezoneOffset(),
-      }),
-    });
-    const disposition = response.headers.get("Content-Disposition");
-    const encodedName = disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-    const filename = encodedName
-      ? decodeURIComponent(encodedName)
-      : disposition?.match(/filename="([^"]+)"/i)?.[1];
-    const extension = ids.length > 1 ? "zip" : format;
-    const url = URL.createObjectURL(await response.blob());
-    const link = el("a");
-    link.href = url;
-    link.download = filename || `nga-subscriptions.${extension}`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    if (!$("modal-export").hidden) closeModal("modal-export");
-    toast("导出文件已生成", "ok");
-  } catch (err) {
-    if ($("modal-export").hidden) toast(err.message, "bad");
-    else setMsg("export-msg", err.message, "bad");
-  } finally {
-    exportBusy = false;
-    updateExportSelection();
   }
 }
 
@@ -1991,20 +1945,7 @@ async function guideAddSubscription() {
 
 function wire() {
   $("btn-account").onclick = openSetupModal;
-  $("btn-export").onclick = openExportModal;
-  $("export-download").onclick = downloadExport;
-  $("export-options").onchange = updateExportSelection;
-  $("export-select-all").onclick = () => {
-    const choices = exportChoices();
-    const select = choices.some((input) => !input.checked);
-    choices.forEach((input) => { input.checked = select; });
-    updateExportSelection();
-  };
-  exportFormatTabs = createTabs({
-    root: $("export-format"),
-    options: [{ value: "json", label: "JSON" }, { value: "xlsx", label: "XLSX" }],
-    value: "json",
-  });
+  initExport();
   $("banner-action").onclick = openSetupModal;
   $("notify-test").onclick = testNotification;
   $("notify-browser-enable").onclick = toggleBrowserNotify;
@@ -2271,9 +2212,20 @@ async function loadCore() {
   return statusOk && subsOk;
 }
 
-async function tick() {
-  await loadCore();
-  await loadFeedHead(false);
+let refreshing = false;
+async function tick(scheduled = false) {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    const previous = subsSignature;
+    const ok = await loadCore();
+    // The sidebar snapshot includes each author's latest post, unread count
+    // and metadata. Periodically reconcile older edits and delayed backfills.
+    if (scheduled && ok && previous === subsSignature && conversations.canSkipRefresh()) return;
+    await loadFeedHead(false);
+  } finally {
+    refreshing = false;
+  }
 }
 
 applyTheme(currentTheme());
@@ -2285,7 +2237,16 @@ syncBrowserNotifyUi();
 const boot = loadCore();
 if (conversations.active) boot.then(() => loadFeedHead(true));
 else loadFeedHead(false).catch(() => {});
-setInterval(tick, 15000);
+// Keep browser fallback alerts timely, even when the tab is hidden.
+let lastPoll = Date.now();
+function pollIfDue() {
+  const delay = document.hidden && !browserNotifyReady() ? 60000 : 15000;
+  if (Date.now() - lastPoll < delay - 100) return;
+  lastPoll = Date.now();
+  tick(true);
+}
+setInterval(pollIfDue, 15000);
+document.addEventListener("visibilitychange", pollIfDue);
 
 // 新用户（没账号也没订阅）直接落到引导页；?guide=init 强制唤起。
 // 首轮万一抛了错也不能把引导页吞掉——bootReady 仍是 false，

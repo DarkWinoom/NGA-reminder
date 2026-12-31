@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/static/vendor/air-datepicker.min.css">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/conversations.css">
+<link rel="stylesheet" href="/static/export.css">
 <script>
   // 主题提前落地，避免刷新瞬间闪一下白。
   (function () {
@@ -104,8 +105,8 @@
       <path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/>
     </svg>
   </button>
-  <button class="icon-btn" id="btn-export" type="button" title="导出订阅"
-          aria-label="导出订阅" aria-haspopup="dialog">
+  <button class="icon-btn" id="btn-export" type="button" title="导出回复"
+          aria-label="导出回复" aria-haspopup="dialog">
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M12 15V3m9 12v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
       <path d="m7 10l5 5l5-5"/>
@@ -158,6 +159,7 @@
           </a>
         </div>
         <span class="muted" id="feed-sub"></span>
+        <button id="jump-unread" hidden></button>
       </div>
       <div class="main-head-actions">
         <button id="thread-users" aria-haspopup="dialog" hidden>
@@ -213,8 +215,11 @@
         <p class="empty-desc">用户新的回复将会出现在这里</p>
       </div>
     </div>
-    <button id="jump-new" hidden></button>
-    <footer id="thread-foot" hidden>仅展示已订阅用户的回复，点击楼层可查看原帖</footer>
+    <footer id="thread-foot" hidden>
+      <span id="thread-hint">点击楼层可查看原帖</span>
+      <button id="end-filter" hidden>取消筛选 ×</button>
+      <button id="jump-new" hidden></button>
+    </footer>
   </main>
 </div>
 
@@ -257,39 +262,81 @@
   </div>
 </div>
 
-<!-- ========================= 弹窗：导出订阅 ========================= -->
-<div class="modal-root" id="modal-export" hidden>
-  <div class="scrim" data-close></div>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="export-title">
-    <header class="modal-head">
-      <h2 id="export-title">导出订阅</h2>
-      <button class="icon-btn" type="button" data-close aria-label="关闭">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
-    </header>
-    <div class="modal-body">
-      <div class="export-list-head">
-        <h3 id="export-list-label" class="field-label">选择订阅</h3>
-        <button class="btn ghost" id="export-select-all" type="button" hidden>全选</button>
+<dialog id="modal-export" aria-labelledby="ex-title">
+  <header>
+    <span class="ico" data-i="download"></span>
+    <h1 id="ex-title">导出回复</h1>
+    <button class="x aux" id="ex-close" aria-label="关闭" data-i="close"></button>
+  </header>
+  <div class="content" id="ex-content">
+    <div class="left">
+      <div class="mode">
+        <button id="ex-topic">
+          <i data-i="chat"></i>
+          按主题
+        </button>
+        <button id="ex-sub">
+          <i data-i="person"></i>
+          按订阅
+        </button>
       </div>
-      <div class="export-options" id="export-options" role="group"
-           aria-labelledby="export-list-label"></div>
-      <p class="field-help" id="export-empty" hidden>还没有可以导出的订阅。</p>
-      <div class="field" id="export-format-field">
-        <span id="export-format-label" class="field-label">文件格式</span>
-        <div class="tabs" id="export-format" role="radiogroup"
-             aria-labelledby="export-format-label"></div>
+      <div class="flex">
+        <label class="search">
+          <i data-i="search"></i>
+          <input id="ex-q" aria-label="搜索主题或用户" autocomplete="off" />
+          <button class="x" id="ex-clear" hidden data-i="close" aria-label="清空搜索"></button>
+        </label>
+        <button class="link" id="ex-all">全选</button>
       </div>
-      <div class="inline-msg" id="export-msg" role="alert"></div>
+      <div id="ex-list"></div>
     </div>
-    <footer class="modal-foot">
-      <span class="export-count" id="export-count" role="status"></span>
-      <span class="spacer"></span>
-      <button class="btn" type="button" data-close>取消</button>
-      <button class="btn solid" id="export-download" type="button" disabled>下载</button>
-    </footer>
+    <aside>
+      <h2>文件格式</h2>
+      <div class="two">
+        <button id="ex-xlsx">
+          <span class="flex">
+            <span class="ico" data-i="xlsx"></span>
+            <b>XLSX</b>
+          </span>
+          <small>Excel 阅读与筛选</small>
+          <span class="radio"></span>
+        </button>
+        <button id="ex-json">
+          <span class="flex">
+            <span class="ico json" data-i="json"></span>
+            <b>JSON</b>
+          </span>
+          <small>保留完整回复信息</small>
+          <span class="radio"></span>
+        </button>
+      </div>
+      <div id="ex-preview">
+        <div class="flex between">
+          <h2>文件预览</h2>
+          <button class="link" id="ex-view" hidden>查看内容 ↗</button>
+        </div>
+        <div id="ex-files"></div>
+        <div class="note">
+          <i data-i="info"></i>
+          <span id="ex-explain"></span>
+        </div>
+      </div>
+    </aside>
   </div>
-</div>
+  <div id="ex-sample" hidden>
+    <button id="ex-back">← 返回选择</button>
+    <div id="ex-samples"></div>
+  </div>
+  <div id="ex-error" role="alert" hidden></div>
+  <footer>
+    <span id="ex-total" role="status"></span>
+    <button id="ex-cancel">取消</button>
+    <button class="primary" id="ex-download" disabled>
+      <i data-i="download"></i>
+      <span id="ex-action">下载</span>
+    </button>
+  </footer>
+</dialog>
 
 <!-- ========================= 弹窗：添加订阅 ========================= -->
 <div class="modal-root" id="modal-add" hidden>
@@ -637,7 +684,9 @@
   <div id="thread-options"></div>
   <div id="thread-feedback" role="status" hidden></div>
 </dialog>
+<script src="/static/reading.js"></script>
 <script src="/static/conversations.js"></script>
+<script src="/static/export.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
