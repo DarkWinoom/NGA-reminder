@@ -498,6 +498,7 @@ def _fake_thread(monkeypatch, floors):
     from nga_reminder.nga.client import NgaClient
 
     monkeypatch.setattr(NgaClient, "has_credentials", property(lambda self: True))
+    monkeypatch.setattr(NgaClient, "get_user_profile", lambda self, uid: {"uid": uid})
 
     def fake_page(self, tid, page=1, author_id=0):
         return ThreadPage(
@@ -613,3 +614,253 @@ def test_quick_add_only_creates_new_pairs(client):
     result = client.post("/api/subscriptions", json=body | {"create_only": False})
     assert result.json()["id"] == original.id
     assert result.json()["color"] == body["color"]
+
+
+def test_thread_search_and_quote_navigation(client):
+    store = client.app.state.nga.store
+    a = store.upsert_subscription(100, 10)
+    b = store.upsert_subscription(100, 20)
+    other = store.upsert_subscription(101, 20)
+    stamp = 1_700_000_000
+
+    def save(sub, pid, text, ref=None):
+        raw = f"[quote][pid={ref}]Reply[/pid]hidden[/quote]" if ref else ""
+        floor = Floor(pid, pid, sub.author_uid, "", stamp + pid // 10, raw + text)
+        store.record_post(
+            sub.id, floor, notified=True, floor_no=pid, quote_text="摘要" if ref else "",
+        )
+
+    save(a, 10, "abc 手柄")
+    save(b, 20, "ABC 手柄", 10)
+    save(b, 21, "abc 手柄", 30)
+    save(b, 22, "100%_完成", 999)
+    save(other, 30, "abc 手柄")
+    store.set_view_since("2000-01-01T00:00:00+00:00")
+
+    def search(**params):
+        response = client.post("/api/threads/100/search", json=params)
+        assert response.status_code == 200
+        return response.json()
+
+    first = search(query="AbC", limit=1)
+    assert first["total"] == 3 and first["items"][0]["pid"] == 21
+    page = search(query="AbC", cursor=first["next"])
+    assert [r["pid"] for r in page["items"]] == [20, 10]
+    assert page["next"] is None
+    assert search(query="hidden")["total"] == 0
+    assert search(query="%_")["total"] == 1
+    assert search(query="#20")["items"][0]["pid"] == 20
+    assert search(query="摘要", members=[a.id])["total"] == 0
+    assert search(query="摘要", members=[a.id, b.id])["total"] == 3
+    assert search(start=stamp + 1, end=stamp + 2)["total"] == 1
+    assert search(members=[other.id])["total"] == 0
+    page = search(ascending=True, limit=2)
+    assert [r["pid"] for r in page["items"]] == [10, 20]
+    assert search(ascending=True, cursor=page["next"])["items"][0]["pid"] == 21
+
+    def feed(**params):
+        rows = client.get("/api/notifications", params={"tid": 100, **params}).json()
+        return {row["pid"]: row for row in rows}
+
+    rows = feed()
+    assert all(not row["read_at"] for row in rows.values())
+    assert rows[20]["quote_pid"] == 10
+    assert "quote_pid" not in rows[21] and "quote_pid" not in rows[22]
+    assert feed(around=20)[20]["quote_pid"] == 10
+    assert set(feed(around=20, subscription_id=b.id)) == {20, 21, 22}
+    assert not feed(around=10, subscription_id=b.id)
+    store.set_view_since(datetime.fromtimestamp(stamp + 2, UTC).isoformat())
+    assert "quote_pid" not in feed()[20]
+    assert search(query="#10")["total"] == 0
+    store.set_view_since("2000-01-01T00:00:00+00:00")
+    store.delete_subscription(a.id)
+    assert "quote_pid" not in feed()[20]
+
+
+def test_verify_additions_before_writing(client, monkeypatch):
+    from nga_reminder.nga.errors import NgaApiError, NgaAuthError, NgaRequestError
+
+    _fake_thread(monkeypatch, [])
+    state = client.app.state.nga
+    state.store.upsert_subscription(11, 20)
+    source = state.store.upsert_subscription(12, 30)
+    calls = []
+
+    def profile(uid):
+        calls.append(uid)
+        if uid == 31:
+            raise NgaApiError(-1, "用户不存在")
+        return {} if uid == 30 else {"uid": str(uid)}
+
+    monkeypatch.setattr(state.client, "get_user_profile", profile)
+    body = {"tid": 11, "author_uid": 30}
+    response = client.post("/api/subscriptions", json=body)
+    assert response.status_code == 400 and "UID 30" in response.json()["detail"]
+    members = [{"uid": uid, "color": "#123abc"} for uid in (20, 21, 21, 30, 31)]
+    response = client.post("/api/threads/11/members", json={"members": members})
+    assert response.status_code == 400 and "30、31" in response.json()["detail"]
+    assert calls == [30, 21, 30, 31]
+    assert state.store.thread_uids(11) == {20}
+    copy = {"target": 13, "colors": {str(source.id): "#123abc"}, "existing": []}
+    assert client.post("/api/threads/12/copy", json=copy).status_code == 400
+
+    for error, status in [(NgaApiError(14), 400), (NgaAuthError(), 401), (NgaRequestError(), 502)]:
+        def fail(*args, exc=error, **kwargs):
+            raise exc
+
+        monkeypatch.setattr(state.client, "get_thread_page", fail)
+        response = client.post("/api/threads/12/copy", json=copy)
+        assert response.status_code == status
+        assert ("主题 ID" in response.json()["detail"]) == (status == 400)
+        assert not state.store.thread_uids(13)
+        assert client.post("/api/subscriptions", json=body).status_code == status
+    assert state.store.thread_uids(11) == {20}
+
+
+def test_verified_user_without_replies_reuses_first_page(client, monkeypatch):
+    _fake_thread(monkeypatch, [])
+    nga = client.app.state.nga.client
+    fetch = nga.get_thread_page
+    pages = []
+
+    def record(tid, page=1, author_id=0):
+        pages.append((tid, page, author_id))
+        return fetch(tid, page, author_id)
+
+    monkeypatch.setattr(nga, "get_thread_page", record)
+    response = client.post("/api/subscriptions", json={"tid": 11, "author_uid": 33})
+    assert response.is_success and response.json()["initialized"]
+    assert pages.count((11, 1, 0)) == 1
+
+
+def test_copy_thread_merges_without_overwriting(client):
+    store = client.app.state.nga.store
+    a = store.upsert_subscription(100, 10, alias="甲", color="#abcdef")
+    b = store.upsert_subscription(100, 11, alias="乙", author_name="名字")
+    store.set_enabled(b.id, False)
+    store.record_post(b.id, Floor(1, 1, 11, "", 10, "原帖"), notified=True, floor_no=1)
+    path = "/api/threads/100/copy"
+    data = {"target": 100, "colors": {str(a.id): "#abcdef", str(b.id): "#112233"},
+            "existing": []}
+    assert client.post(path, json=data).status_code == 400
+    data["target"] = 200
+    assert client.post(path, json=data).json() == {"added": 2, "skipped": 0}
+    assert client.get("/api/threads/200/delete-preview").json() == {"replies": 0}
+    assert client.post(path, json=data).status_code == 409
+    other = store.upsert_subscription(300, 10, alias="保留")
+    store.set_enabled(other.id, False)
+    data.update(target=300, existing=[other.id])
+    assert client.post(path, json=data).json() == {"added": 1, "skipped": 1}
+    target = next(s for s in store.list_subscriptions() if s.tid == 300 and s.author_uid == 11)
+    assert target.enabled and target.alias == "乙" and target.color == "#112233"
+    assert target.author_name == "名字" and not store.get_subscription(b.id).enabled
+    assert not store.get_subscription(other.id).enabled
+    assert store.get_subscription(other.id).alias == "保留"
+    data["existing"].append(target.id)
+    assert client.post(path, json=data).json() == {"added": 0, "skipped": 2}
+
+
+@pytest.mark.parametrize("mode", ["new", "existing_member", "existing_owner", "no_owner"])
+def test_copy_thread_owner(client, mode):
+    store = client.app.state.nga.store
+    owner = store.upsert_subscription(101, 10)
+    member = store.upsert_subscription(101, 20)
+    if mode != "no_owner":
+        store.update_thread_view(101, {"owner_id": owner.id})
+    existing = []
+    if mode.startswith("existing"):
+        other = store.upsert_subscription(202, 10 if mode == "existing_member" else 30)
+        existing.append(other.id)
+        store.update_thread_view(202, {
+            "label": "目标", "artwork": 3, "pinned": True,
+            "owner_id": other.id if mode == "existing_owner" else None,
+        })
+    data = {"target": 202, "colors": {str(s.id): "#123456" for s in (owner, member)},
+            "existing": existing}
+    assert client.post("/api/threads/101/copy", json=data).is_success
+    dest = next(s for s in store.list_subscriptions() if s.tid == 202 and s.author_uid == 10)
+    details = store.thread_details()[dest.id]
+    expected = None if mode == "no_owner" else (other.id if mode == "existing_owner" else dest.id)
+    assert details["owner_id"] == expected
+    if existing:
+        assert (details["label"], details["artwork"], details["pinned"]) == ("目标", 3, 1)
+
+
+def test_delete_thread_requires_exact_confirmation_and_snapshot(client):
+    store = client.app.state.nga.store
+    a, b, other = [store.upsert_subscription(t, u) for t, u in [(1, 4), (1, 5), (2, 4)]]
+    for sub in (a, b, other):
+        store.record_post(sub.id, Floor(1, 1, sub.author_uid, "", 10, "回复"),
+                          notified=True, floor_no=1)
+        store.log_notification(sub.id, 1, "标题", "回复")
+        store.update_thread_view(sub.tid, {"owner_id": sub.id})
+    path = "/api/threads/1/delete"
+    assert client.get(path + "-preview").json() == {"replies": 2}
+    data = {"confirmation": "删除1 ", "ids": [a.id, b.id], "replies": 2}
+    assert client.post(path, json=data).status_code == 400
+    data["confirmation"] = "删除1"
+    for patch in ({"ids": [a.id]}, {"replies": 1}):
+        assert client.post(path, json=data | patch).status_code == 409
+    assert client.post(path, json=data).json() == {"deleted": 2}
+    assert client.post(path, json=data).status_code == 409
+    assert [s.id for s in store.list_subscriptions()] == [other.id]
+    assert store.thread_reply_count(1) == 0 and store.thread_reply_count(2) == 1
+    assert len(store.list_notifications()) == 1
+    assert set(store.thread_details()) == {other.id}
+    assert store.thread_details()[other.id]["owner_id"] == other.id
+    assert store._connect().execute("SELECT tid FROM thread_view").fetchone()[0] == 2
+
+
+def test_batch_add_only_creates_new_members(client):
+    store = client.app.state.nga.store
+    sub = store.upsert_subscription(100, 10, alias="保留", color="#aaaaaa")
+    members = [{"uid": uid, "color": "#123abc"} for uid in [10, 20, 20, 30]]
+    path = "/api/threads/100/members"
+    result = client.post(path, json={"members": members}).json()
+    assert result == {"added": 2, "skipped": 2, "pending": 2}
+    assert client.post(path, json={"members": members}).json()["added"] == 0
+    assert store.get_subscription(sub.id).color == "#aaaaaa"
+    assert store.get_subscription(sub.id).alias == "保留"
+    assert len(store.list_subscriptions()) == 3
+    assert client.post(path, json={"members": members * 13}).status_code == 422
+
+
+def test_subscription_inbox_filters_and_read_actions(client):
+    store = client.app.state.nga.store
+    a = store.upsert_subscription(11, 22)
+    b = store.upsert_subscription(12, 22)
+
+    def save(sub, pid, ts):
+        store.record_post(
+            sub.id, Floor(pid, pid, 22, "", ts, "手柄" if pid != 4 else "键盘"),
+            notified=True, floor_no=pid, quote_text="蓝牙" if pid == 4 else "",
+        )
+
+    save(a, 1, 90)
+    save(a, 3, 120)
+    save(b, 4, 120)
+    save(b, 2, 100)
+    store.set_view_since(datetime.fromtimestamp(100, UTC).isoformat())
+
+    def feed(**params):
+        r = client.get("/api/notifications", params={"by_post": True, **params})
+        assert r.status_code == 200
+        return r.json()
+
+    assert [n["pid"] for n in feed()] == [4, 3, 2]
+    cursor = feed(limit=1)[0]["cursor"]
+    assert [n["pid"] for n in feed(before=cursor, query="手柄")] == [3, 2]
+    assert [n["pid"] for n in feed(query="手柄", subscription_id=a.id)] == [3]
+    assert feed(query="蓝牙")[0]["pid"] == 4
+    assert feed(query="#3")[0]["pid"] == 3
+    assert feed(query="#1") == []
+    client.post("/api/threads/11/read", json={"pids": [3]})
+    url = "/api/notifications/read-all"
+    marked = client.post(url).json()
+    assert marked["marked"] == 2 and not feed(unread=True)
+    assert client.post(url, params={"undo": "bad"}).status_code == 400
+    assert client.post(url, params={"undo": marked["stamp"]}).json()["marked"] == 2
+    assert [n["pid"] for n in feed(unread=True)] == [4, 2]
+    assert client.post(f"/api/subscriptions/{b.id}/unread/3").json()["marked"] == 0
+    assert client.post(f"/api/subscriptions/{a.id}/unread/3").json()["marked"] == 1
+    assert len(feed(unread=True)) == 3

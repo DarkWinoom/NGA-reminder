@@ -1,0 +1,540 @@
+:where(#rail, .finder) button,
+#return,
+.quote-link,
+:where(.finder) input {
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  padding: 0;
+}
+:is(#rail, .finder) button,
+#return,
+.quote-link {
+  cursor: pointer;
+}
+.finder input {
+  outline: none;
+  min-width: 0;
+  box-shadow: none;
+}
+:is(#rail, .finder) button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+i[data-icon],
+.finder,
+.rail-title,
+.tools,
+.results-head,
+#source,
+#switch,
+.id-row,
+.manager-bottom,
+.pick,
+.card-top,
+.summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:is(.finder, #rail, #find, .quote-link) .svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: middle;
+  flex: none;
+}
+.finder {
+  height: 38px;
+  flex: none;
+  background: var(--canvas);
+  border: 1px solid transparent;
+  padding: 0 10px;
+  color: var(--mut);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.finder:focus-within {
+  border-color: var(--ac);
+  background: var(--paper);
+  box-shadow: 0 0 0 2px var(--soft);
+}
+.finder input {
+  flex: 1;
+  color: var(--ink);
+  width: 100%;
+  height: 100%;
+}
+.finder input::placeholder,
+.batch-add textarea::placeholder {
+  color: var(--mut);
+  opacity: 0.85;
+}
+#side-find {
+  margin: 0 17px 11px;
+}
+#match-count {
+  margin: 2px 20px 6px;
+  font-size: 12px;
+  color: var(--mut);
+}
+.finder button,
+.square {
+  display: grid;
+  place-items: center;
+  color: var(--mut);
+  width: 22px;
+  height: 24px;
+}
+.square {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+}
+.square:hover,
+.pick:hover,
+.preset:hover {
+  background: var(--soft);
+  color: var(--ac);
+}
+#find[aria-expanded="true"] {
+  background: var(--soft);
+  border-color: transparent;
+  color: var(--ac);
+}
+.chat-view.searching .shell {
+  grid-template-columns: clamp(248px, 21vw, 314px) minmax(0, 1fr) clamp(346px, 27vw, 408px);
+}
+.searching #thread-leader {
+  display: none;
+}
+.searching .main-head {
+  padding-inline: 18px;
+}
+.searching .main-head-actions {
+  gap: 6px;
+}
+.searching .main-body {
+  padding-inline: 20px;
+}
+#rail {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-height: 0;
+  background: var(--paper);
+  border-left: 1px solid var(--line);
+  color: var(--ink);
+}
+.rail-title,
+.results-head,
+.manager-bottom {
+  justify-content: space-between;
+}
+.rail-title {
+  font-size: 17px;
+  min-height: 64px;
+  padding: 0 19px;
+}
+.query-area {
+  padding: 0 19px;
+  position: relative;
+}
+.tools {
+  margin: 12px 0 16px;
+  gap: 7px;
+}
+.tools button,
+#rail .action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  gap: 5px;
+  min-height: 31px;
+  border: 1px solid var(--line);
+  padding: 4px 9px;
+  border-radius: 7px;
+  color: var(--mut);
+  white-space: nowrap;
+}
+.tools button:hover,
+.tools button.on {
+  background: var(--soft);
+  color: var(--ac);
+  border-color: var(--soft);
+}
+.tools .svg {
+  width: 15px;
+  height: 15px;
+}
+#dates {
+  max-width: 45%;
+  overflow: hidden;
+}
+.results-head {
+  font-size: 12px;
+  color: var(--mut);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.results-head b {
+  color: var(--ink);
+}
+#sort:hover {
+  color: var(--ac);
+}
+#results {
+  overflow: auto;
+  flex: 1;
+  scrollbar-width: thin;
+  padding: 6px 10px 12px;
+}
+.result {
+  display: block;
+  width: 100%;
+  padding: 13px 11px;
+  text-align: left;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  position: relative;
+}
+.result:hover {
+  background: var(--canvas);
+}
+.result.active {
+  background: var(--soft);
+  border-color: color-mix(in srgb, var(--ac) 35%, transparent);
+}
+.result:not(:last-child):after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: -1px;
+  height: 1px;
+  background: var(--line);
+}
+.result.active:after {
+  opacity: 0;
+}
+.small-face {
+  width: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  flex: none;
+}
+.card-top {
+  font-size: 13px;
+}
+.card-top time,
+.card-top small {
+  font-size: 11px;
+  color: var(--mut);
+}
+.card-top time {
+  margin-left: auto;
+}
+.result p {
+  margin: 6px 0 1px 33px;
+  font-size: 13px;
+  line-height: 1.75;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+#source {
+  color: var(--mut);
+  font-size: 12px;
+  padding: 12px;
+  border-top: 1px solid var(--line);
+  justify-content: center;
+}
+#source .svg {
+  width: 14px;
+}
+.chat-view mark {
+  background: #ffe29b;
+  color: #71460d;
+  padding: 0 1px;
+  border-radius: 2px;
+}
+.popover {
+  position: absolute;
+  top: 87px;
+  left: 19px;
+  z-index: 80;
+  width: 243px;
+  max-height: min(452px, 52dvh);
+  overflow: auto;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 30px #16284822;
+  background: var(--paper);
+  font-size: 13px;
+}
+.popover.calendar {
+  width: min(310px, calc(100% - 30px));
+  padding: 14px;
+}
+.pick {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 9px;
+  border-radius: 6px;
+}
+.pick .svg {
+  margin-left: auto;
+  color: var(--ac);
+}
+.pick.enabled {
+  background: var(--soft);
+}
+.pop-label {
+  color: var(--mut);
+  font-size: 12px;
+  padding: 4px 8px 7px;
+}
+.presets {
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+}
+.preset {
+  flex: 1;
+  padding: 5px 0;
+  background: var(--canvas);
+  border-radius: 5px;
+  font-size: 12px;
+}
+#switch {
+  margin: 17px 0;
+  background: var(--canvas);
+  border-radius: 8px;
+  padding: 4px;
+}
+#switch button {
+  flex: 1;
+  height: 33px;
+  color: var(--mut);
+  font-size: 13px;
+}
+#switch button.on {
+  background: var(--paper);
+  color: var(--ac);
+  box-shadow: 0 1px 5px #15194817;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.batch-add small {
+  color: var(--mut);
+  font-size: 12px;
+}
+.id-row {
+  font-size: 13px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.id-row .state {
+  margin-left: auto;
+  font-size: 12px;
+}
+.id-row .ok {
+  color: #188772;
+}
+.id-row .warn {
+  color: #cd7b28;
+}
+.id-row .neutral {
+  color: var(--mut);
+}
+.summary {
+  font-size: 13px;
+  margin: 15px 0 6px;
+  justify-content: space-between;
+}
+.manager-bottom {
+  margin-top: 18px;
+  font-size: 13px;
+}
+.batch-add .outcome {
+  max-height: min(250px, 30dvh);
+  overflow: auto;
+}
+
+#rail {
+  min-width: 0;
+}
+#rail .tools {
+  flex-wrap: wrap;
+}
+#rail .tools button {
+  min-width: 0;
+}
+#rail .pick {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+#rail .card-top b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+#rail .card-top :is(time, small) {
+  flex: none;
+}
+#rail .result {
+  color: var(--ink);
+}
+#rail .result p {
+  white-space: pre-line;
+}
+#rail .popover {
+  top: calc(100% - 33px);
+  max-height: min(452px, 52dvh, calc(100dvh - 300px));
+}
+#rail .air-datepicker {
+  width: 100%;
+  border: 0;
+}
+#rail .action,
+#rail .more-results,
+#return {
+  color: var(--ac);
+  background: var(--soft);
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+#rail .action {
+  display: block;
+  margin: 10px auto 0;
+}
+#rail .more-results {
+  display: block;
+  margin: 14px auto;
+}
+#rail .no-results {
+  font-size: 13px;
+  color: var(--mut);
+  padding: 38px 6px;
+  text-align: center;
+}
+#rail .square {
+  width: 30px;
+  height: 30px;
+}
+#rail .preset {
+  background: var(--canvas);
+  padding: 6px 0;
+}
+#rail .pick.enabled {
+  background: var(--soft);
+}
+#rail .picker-name {
+  flex: 1;
+}
+#thread-foot:has(#return:not([hidden])) #thread-hint {
+  display: none;
+}
+#thread-foot:has(#return:not([hidden])) {
+  justify-content: flex-start;
+  padding-inline: 14px;
+}
+.quote-link {
+  display: block;
+  text-align: left;
+  width: 100%;
+}
+.bubble .quote-link blockquote {
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.quote-link:hover blockquote {
+  text-decoration: underline;
+}
+.quote-link svg {
+  float: right;
+  margin: 2px 0 0 8px;
+  width: 15px;
+  height: 15px;
+}
+#thread-options .batch-add textarea {
+  height: auto;
+  min-height: 90px;
+  width: 100%;
+  resize: vertical;
+  line-height: 1.65;
+}
+.batch-add .id-row span:first-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.batch-add .id-row .state,
+.manager-bottom button {
+  flex: none;
+}
+.batch-add .manager-bottom {
+  gap: 8px;
+}
+.batch-add button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (max-width: 1240px) {
+  .searching .main-head-actions strong {
+    display: none;
+  }
+  .searching .main-head-actions button svg {
+    display: block;
+  }
+}
+@media (max-width: 1020px) {
+  .chat-view.searching .shell {
+    grid-template-columns: minmax(0, 1fr) 345px;
+  }
+  .chat-view.searching .sidebar {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  /* Keep the message viewport measurable while restoring a search anchor. */
+  .chat-view.searching .shell {
+    display: block;
+    position: relative;
+  }
+  #rail {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    border: none;
+  }
+  .chat-view.searching .main {
+    visibility: hidden;
+  }
+  .tools button {
+    padding-inline: 6px;
+  }
+  .chat-view .main-head-actions {
+    gap: 4px;
+  }
+  #return {
+    font-size: 12px;
+  }
+}

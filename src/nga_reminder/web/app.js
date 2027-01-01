@@ -149,7 +149,7 @@ function icon(pathData, cls = "") {
 
 const ICON_OK = "M20 6 9 17l-5-5";
 const ICON_BAD = "M12 8v5m0 3.2v.2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z";
-const ICON_MORE = "M12 6.2v.1M12 12v.1M12 17.8v.1";
+
 
 /* -------------------------------------------------------------- 轻提示 */
 
@@ -178,6 +178,10 @@ function setMsg(id, text, kind = "") {
  *
  * 服务端回的 fetch 小结：{ new_posts, notified, skipped, reason }。
  */
+function offlineNotice() {
+  return state.configured ? "" : "（未配置账号，未核验主题和用户）";
+}
+
 function describeFetch(res) {
   const f = (res && res.fetch) || null;
   if (!f) return "订阅已添加";
@@ -280,6 +284,7 @@ const state = {
 let bootReady = false;
 const FEED_PAGE = 30;
 const receipts = createReceipts();
+const inbox = createInbox();
 const conversations = createConversations();
 
 async function refreshStatus() {
@@ -977,6 +982,7 @@ async function applyViewSince(value) {
     const r = await post("/api/settings/view-since", {
       view_since: toAbsoluteIso(value),
     });
+    conversations.resetNavigation();
     state.viewSince = r.view_since;
     input.dataset.dirty = "";
     syncTimeInput(r.view_since);
@@ -1018,14 +1024,13 @@ async function loadSubs() {
   const revision = ++subRevision;
   let subs;
   try {
-    const query = conversations.active ? "?conversations=true" : "";
-    subs = await api("/api/subscriptions" + query);
+    subs = await api("/api/subscriptions?conversations=true");
     if (revision !== subRevision) return false;
   } catch (err) {
     toast(err.message, "bad");
     return false;
   }
-  if (conversations.active) conversations.notifyOthers(subs);
+  conversations.notifyOthers(subs);
   state.subs = subs;
   // 每 15 秒的刷新如果每次都重画列表，会把正开着的「⋯ 菜单」和滚动位置一起冲掉。
   // 列表没变就别动它。
@@ -1037,123 +1042,8 @@ async function loadSubs() {
 }
 
 function renderSubs() {
-  if (conversations.active) return conversations.sidebar();
-  const box = $("subs");
-  // 保留「全部通知」这一行，重建其余订阅
-  const all = $("sub-all");
-  box.innerHTML = "";
-  box.appendChild(all);
-
-  $("subs-empty").hidden = state.subs.length > 0;
-
-  for (const sub of state.subs) box.appendChild(subItem(sub));
-
-  all.classList.toggle("active", state.activeSubId === null);
-}
-
-function subItem(sub) {
-  const item = el("div", "sub-item");
-  item.setAttribute("role", "button");
-  item.setAttribute("tabindex", "0");
-  if (state.activeSubId === sub.id) item.classList.add("active");
-  if (!sub.enabled) item.classList.add("off");
-  item.dataset.subId = String(sub.id);
-  if (sub.color) item.style.setProperty("--sub-color", sub.color);
-
-  item.appendChild(el("span", "sub-dot"));
-  item.appendChild(el("span", "sub-label", sub.display_name || `主题 ${sub.tid}`));
-
-  if (!sub.enabled) {
-    // 暂停的订阅必须一眼看得出：行里挂一个醒目的标签。
-    const paused = el("span", "sub-paused", "已暂停");
-    paused.title = "这条订阅已暂停追踪，不会再向 NGA 发请求";
-    item.appendChild(paused);
-  }
-
-  if (sub.unread) {
-    const badge = el("span", "sub-badge", sub.unread > 99 ? "99+" : String(sub.unread));
-    item.appendChild(badge);
-  }
-
-  const more = el("button", "sub-more");
-  more.type = "button";
-  more.title = "订阅菜单";
-  more.setAttribute("aria-label", "订阅菜单");
-  more.appendChild(icon(ICON_MORE));
-  more.onclick = (e) => {
-    e.stopPropagation();
-    toggleMenu(item, more, sub);
-  };
-  item.appendChild(more);
-
-  item.onclick = () => selectSub(sub.id);
-  item.onkeydown = (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      selectSub(sub.id);
-    }
-  };
-  // 右键也能唤起菜单
-  item.oncontextmenu = (e) => {
-    e.preventDefault();
-    toggleMenu(item, more, sub);
-  };
-
-  return item;
-}
-
-function selectSub(subId) {
-  state.activeSubId = subId;
-  renderSubs();
-  // 换订阅 = 换一份列表，服务端按订阅过滤，所以要重新从头取。
-  loadFeedHead(true);
-  closeAllMenus();
-}
-
-function closeAllMenus() {
-  document.querySelectorAll(".sub-menu").forEach((m) => m.remove());
-  document.querySelectorAll(".sub-more.open").forEach((b) => b.classList.remove("open"));
-}
-
-function toggleMenu(item, more, sub) {
-  const open = item.querySelector(".sub-menu");
-  if (open) {
-    closeAllMenus();
-    return;
-  }
-  closeAllMenus();
-  more.classList.add("open");
-
-  const menu = el("div", "sub-menu");
-  const entries = sub
-    ? [
-        { label: "查看楼层", run: () => openDrawer(sub) },
-        { label: "编辑订阅", run: () => openAddModal(sub) },
-        {
-          label: sub.enabled ? "暂停追踪" : "恢复追踪",
-          run: () => toggleEnabled(sub),
-        },
-        { label: "删除订阅", danger: true, run: () => deleteSub(sub) },
-      ]
-    : [];
-
-  for (const entry of entries) {
-    menu.appendChild(menuButton(entry.label, entry.run, entry.danger));
-  }
-  item.appendChild(menu);
-}
-
-function menuButton(label, run, danger = false) {
-  const btn = el("button", danger ? "danger" : "", label);
-  btn.type = "button";
-  btn.onclick = (e) => {
-    // 菜单挂在订阅行里，不拦住冒泡的话，点「删除订阅」这种动作
-    // 会顺带把右侧切到这条订阅——菜单动作不该改变当前视图。
-    e.stopPropagation();
-    closeAllMenus();
-    run();
-  };
-  return btn;
+  if (conversations.active) conversations.sidebar();
+  else inbox.sidebar();
 }
 
 async function toggleEnabled(sub) {
@@ -1170,7 +1060,13 @@ async function toggleEnabled(sub) {
 }
 
 async function deleteSub(sub) {
-  if (!confirm(`删除订阅《${sub.alias || sub.title || sub.tid}》？`)) return;
+  const dialog = $("remove-sub");
+  $("remove-note").textContent =
+    `删除「${sub.display_name}」在《${sub.label || sub.title || sub.tid}》的订阅和本地回复记录？此操作无法撤销。`;
+  dialog.returnValue = "";
+  dialog.showModal();
+  await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+  if (dialog.returnValue !== "remove") return;
   try {
     await api(`/api/subscriptions/${sub.id}`, { method: "DELETE" });
     toast("订阅已删除", "ok");
@@ -1184,7 +1080,7 @@ async function deleteSub(sub) {
 
 /* -------------------------------------------------------------- 通知流 */
 
-/** 条目的游标。服务端给的「收录时间|pid」，原样带回去就能接着翻。 */
+/** 条目的游标。服务端给的「发帖时间|pid」，原样带回去就能接着翻。 */
 function feedCursor(item) {
   return item.cursor || "";
 }
@@ -1192,6 +1088,7 @@ function feedCursor(item) {
 /** 通知流接口的查询参数 */
 function feedParams(extra) {
   const params = new URLSearchParams(extra);
+  inbox.params(params);
   if (state.activeSubId !== null) {
     params.set("subscription_id", String(state.activeSubId));
   }
@@ -1207,7 +1104,7 @@ function feedParams(extra) {
  * 合并而不是替换，是为了让两件事同时成立：新冒出来的通知排到最前面，
  * 而已经显示过的那几条能被更新过（比如后台刚补上的楼号）。
  */
-async function loadFeedHead(reset = false) {
+async function loadFeedHead(reset = false, restoreLimit = 0) {
   if (conversations.active) return conversations.load(reset ? "open" : "refresh");
   if (state.feedLoading && !reset) return;
   const revision = ++state.feedRevision;
@@ -1215,6 +1112,11 @@ async function loadFeedHead(reset = false) {
 
   // 列表还是空的（第一次打开）——按从头来过处理。
   const fresh = reset || state.feed.length === 0;
+  const pageSize = Math.max(FEED_PAGE, restoreLimit);
+  if (reset) {
+    state.feedHasMore = false;
+    inbox.header();
+  }
   const known = new Set(fresh ? [] : state.feed.map((n) => n.pid));
   const collected = [];
   let cursor = "";
@@ -1223,12 +1125,12 @@ async function loadFeedHead(reset = false) {
 
   try {
     for (let round = 0; round < 5; round += 1) {
-      const params = feedParams({ limit: String(FEED_PAGE + 1) });
+      const params = feedParams({ limit: String(pageSize + 1) });
       if (cursor) params.set("before", cursor);
       const items = await api(`/api/notifications?${params.toString()}`);
       if (revision !== state.feedRevision) return;
-      const more = items.length > FEED_PAGE;
-      const page = more ? items.slice(0, FEED_PAGE) : items;
+      const more = items.length > pageSize;
+      const page = more ? items.slice(0, pageSize) : items;
       if (!page.length) break;
       collected.push(...page);
       hasMore = more;
@@ -1243,6 +1145,7 @@ async function loadFeedHead(reset = false) {
     if (revision !== state.feedRevision) return;
     toast(err.message, "bad");
     state.feedLoading = false;
+    inbox.header();
     return;
   }
 
@@ -1251,11 +1154,11 @@ async function loadFeedHead(reset = false) {
   if (!fresh && sawKnown && (collected.length === FEED_PAGE || collected.length === state.feed.length) &&
       JSON.stringify(collected) === JSON.stringify(state.feed.slice(0, FEED_PAGE))) {
     state.feedLoading = false;
-    paintFeedMeta();
+    inbox.header();
     receipts.schedule();
     return;
   }
-  if (fresh || !sawKnown) {
+  if (fresh || !sawKnown || !hasMore) {
     state.feed = collected;
     state.feedHasMore = hasMore;
   } else {
@@ -1263,7 +1166,7 @@ async function loadFeedHead(reset = false) {
     const seen = new Set(collected.map((n) => n.pid));
     const merged = collected.slice();
     for (const old of state.feed) {
-      if (seen.has(old.pid)) continue;
+      if (seen.has(old.pid) || (inbox.unread && old.read_at)) continue;
       merged.push(old);
       seen.add(old.pid);
     }
@@ -1278,13 +1181,13 @@ async function loadFeedHead(reset = false) {
 
   if (state.feed.length) {
     state.feedTailCursor = feedCursor(state.feed[state.feed.length - 1]);
-  } else if (fresh) {
+  } else {
     state.feedTailCursor = "";
   }
   state.feedLoading = false;
-  renderFeed();
+  inbox.render();
   // 桌面通道不通时，这条新通知由浏览器弹窗兜底。
-  maybeBrowserNotify(arrived);
+  if (!inbox.filtered()) maybeBrowserNotify(arrived);
 }
 
 /** 往下翻：接上更旧的一段。 */
@@ -1292,7 +1195,7 @@ async function loadFeedMore() {
   if (!state.feedHasMore || state.feedLoading || !state.feedTailCursor) return;
   const revision = ++state.feedRevision;
   state.feedLoading = true;
-  paintFeedMeta();
+  inbox.header();
   const params = feedParams({
     limit: String(FEED_PAGE + 1),
     before: state.feedTailCursor,
@@ -1305,6 +1208,7 @@ async function loadFeedMore() {
     if (revision !== state.feedRevision) return;
     toast(err.message, "bad");
     state.feedLoading = false;
+    inbox.header();
     return;
   }
   if (revision !== state.feedRevision) return;
@@ -1316,59 +1220,7 @@ async function loadFeedMore() {
   }
   state.feedHasMore = hasMore;
   state.feedLoading = false;
-  renderFeed(page);
-}
-
-/** 通知流头部：标题、条数、空状态、还有没有更多。 */
-function paintFeedMeta() {
-  $("feed-count").textContent = state.feed.length ? `${state.feed.length} 条` : "";
-  $("feed-empty").hidden = state.feed.length > 0;
-  const active = state.activeSubId === null
-    ? null
-    : state.subs.find((s) => s.id === state.activeSubId);
-  $("feed-title").textContent = active ? (active.display_name || `主题 ${active.tid}`) : "全部通知";
-  $("feed-sub").textContent = active ? `tid ${active.tid}` : "";
-
-  const more = $("feed-more");
-  if (!more) return;
-  if (state.feedLoading) {
-    more.hidden = false;
-    more.textContent = "正在加载…";
-  } else if (state.feed.length && state.feedHasMore) {
-    more.hidden = false;
-    more.textContent = "继续往下滑，加载更早的通知";
-  } else {
-    more.hidden = true;
-  }
-}
-
-function renderFeed(appended = null) {
-  const body = $("main-body");
-  const box = $("feed");
-
-  if (appended && appended.length) {
-    // 往下翻：只在末尾接上新的卡片，滚动位置一点不动。
-    for (const n of appended) box.appendChild(feedCard(n, false));
-    paintFeedMeta();
-    return;
-  }
-
-  // 最新的一条在顶上：读者停在顶部就跟着看新来的；
-  // 已经往下翻了就不打断他——只把新插入的高度补回去，
-  // 让正在看的那一条停在原处。
-  const atTop = body.scrollTop < 40;
-  const prevTop = body.scrollTop;
-  const prevHeight = body.scrollHeight;
-
-  box.innerHTML = "";
-  state.feed.forEach((n, i) => box.appendChild(feedCard(n, i === 0)));
-  paintFeedMeta();
-
-  if (atTop) {
-    body.scrollTop = 0;
-  } else {
-    body.scrollTop = prevTop + (body.scrollHeight - prevHeight);
-  }
+  inbox.render(page);
 }
 
 /** 引用块里存的是「名字：原文」，把名字抠出来做标签 */
@@ -1376,75 +1228,6 @@ function quoteSource(text) {
   const m = /^\s*([^：\n]{1,20})：/.exec(text || "");
   return m ? m[1].trim() : "";
 }
-
-function feedCard(n, isLatest = false) {
-  const sub = state.subs.find((s) => s.id === n.subscription_id);
-  const color = (sub && sub.color) || (n.color || "");
-
-  const card = el("article", "msg");
-  receipts.tag(card, n);
-  if (color) card.style.setProperty("--sub-color", color);
-  if (isLatest) card.classList.add("msg-latest");
-
-  const who = (sub && sub.display_name) || n.alias || n.author_name || `UID ${n.author_uid}`;
-  const avatar = el("span", "msg-avatar", (who || "?").trim().slice(0, 1).toUpperCase());
-  card.appendChild(avatar);
-
-  const main = el("div", "msg-main");
-
-  const head = el("div", "msg-head");
-  head.appendChild(el("span", "msg-author", who));
-  const alias = (sub && sub.alias) || n.alias;
-  if (alias && alias !== who) {
-    head.appendChild(el("span", "msg-alias", alias));
-  }
-  head.appendChild(el("span", "msg-thread", n.title || `主题 ${n.tid || ""}`));
-  // 楼层号：NGA 页面上的那个 #1234。
-  //
-  // 定位不到就不显示——宁可空着，也不用「该用户的第几条回复」冒充楼号，
-  // 那是另一个东西，显示出来会误导人。
-  if (n.floor_no > 0) {
-    head.appendChild(el("span", "msg-floor", `#${n.floor_no}`));
-  }
-  // 最新的一条挂个徽标，扫一眼就知道哪条是刚来的
-  if (isLatest) {
-    head.appendChild(el("span", "msg-latest-badge", "最新"));
-  }
-  // 显示的是**发帖时间**，不是收录时间。
-  //
-  // 收录时间是「我们什么时候记下这条的」——一批楼层挤在同一轮里抓回来时，
-  // 它们会被写成同一个时刻，看上去就像所有回复都是同一时间发的。发帖时间
-  // 才是用户关心的那个。
-  const postedAt = n.ts > 0 ? new Date(n.ts * 1000).toISOString() : n.created_at;
-  head.appendChild(timeEl(postedAt, "msg-time"));
-  // 「在 NGA 打开」放在卡片右上角
-  if (n.url) {
-    const link = el("a", "msg-open", "在 NGA 打开 ↗");
-    link.href = n.url;
-    link.target = "_blank";
-    link.rel = "noreferrer";
-    head.appendChild(link);
-  }
-  main.appendChild(head);
-
-  // 正文：完整显示，保留原始空格与换行；图片还原成图片
-  const body = el("div", "msg-body");
-  appendContent(body, n.content || "");
-  main.appendChild(body);
-
-  if (n.quote_text) {
-    const quote = el("blockquote", "msg-quote");
-    const source = quoteSource(n.quote_text);
-    quote.appendChild(el("span", "msg-quote-label", source ? `引用 · ${source}` : "引用原文"));
-    quote.appendChild(document.createTextNode(n.quote_text));
-    main.appendChild(quote);
-  }
-
-  card.appendChild(main);
-  return card;
-}
-
-/* -------------------------------------------------------------- 清空 */
 
 /* -------------------------------------------------------------- 抽屉 */
 
@@ -1511,7 +1294,8 @@ function openDrawer(sub) {
       const find = el("button", "find-floor", "定位 ↗");
       find.onclick = () => {
         closeDrawer();
-        conversations.locate(sub.tid, p.pid);
+        if (conversations.active) conversations.locate(sub.tid, p.pid);
+        else inbox.openTopic(sub, p.pid);
       };
       head.append(find);
     }
@@ -1680,6 +1464,10 @@ async function submitSubscription() {
     color: pickedColor,
   };
 
+  const submit = $("btn-add-sub");
+  if (submit.disabled) return;
+  submit.disabled = true;
+  if (!editingSub && state.configured) setMsg("add-msg", "正在核验主题和用户…", "");
   try {
     if (editingSub) {
       await api(`/api/subscriptions/${editingSub.id}`, {
@@ -1696,6 +1484,8 @@ async function submitSubscription() {
     await loadFeedHead(true);
   } catch (err) {
     setMsg("add-msg", err.message, "bad");
+  } finally {
+    submit.disabled = false;
   }
 }
 
@@ -1921,7 +1711,7 @@ async function guideAddSubscription() {
   }
   const btn = $("g-add");
   btn.disabled = true;
-  setMsg("g-msg2", "正在添加…", "");
+  setMsg("g-msg2", state.configured ? "正在核验主题和用户…" : "正在添加…", "");
   try {
     const res = await post("/api/subscriptions", {
       url,
@@ -1931,7 +1721,7 @@ async function guideAddSubscription() {
     });
     // 引导页里订阅时间还没定（第 3 步才选），这里先不报「有没有回复」——
     // 第 3 步定下时间后，服务端会按那个时间重新扫一遍。
-    toast("订阅已添加", "ok");
+    toast("订阅已添加" + offlineNotice(), "ok");
     // 加完订阅别急着走——还有提醒设置这一步。
     guideStep(3);
   } catch (err) {
@@ -1965,15 +1755,6 @@ function wire() {
     },
     { passive: true }
   );
-
-  $("sub-all").onclick = () => selectSub(null);
-  $("sub-all").onkeydown = (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      selectSub(null);
-    }
-  };
-  // 「全部通知」这行不再挂菜单——它就是一个视图入口，没有子动作。
 
   $("btn-theme").onclick = () => applyTheme(currentTheme() === "light" ? "dark" : "light");
 
@@ -2174,16 +1955,9 @@ function wire() {
     n.onclick = closeDrawer;
   });
 
-  document.addEventListener("click", (e) => {
-    if (!e.target.closest(".sub-menu") && !e.target.closest(".sub-more")) {
-      closeAllMenus();
-    }
-  });
-
   document.addEventListener("keydown", (e) => {
     if (document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
-      closeAllMenus();
       const open = document.querySelector(".modal-root:not([hidden])");
       if (open) closeModal(open.id);
       // 引导页只在「强制唤起」（?guide=init）时允许 Esc 关掉——
@@ -2230,13 +2004,15 @@ async function tick(scheduled = false) {
 
 applyTheme(currentTheme());
 wire();
+inbox.init();
 conversations.init();
 syncBrowserNotifyUi();
 
-// 首轮：状态和订阅先走（引导页马上要答案），通知流同时拉——不必排在后面等。
+// Both views resolve names, colours and thread aliases from the subscription snapshot.
 const boot = loadCore();
-if (conversations.active) boot.then(() => loadFeedHead(true));
-else loadFeedHead(false).catch(() => {});
+boot.then(() => {
+  if (!state.feedRevision) return loadFeedHead(true);
+});
 // Keep browser fallback alerts timely, even when the tab is hidden.
 let lastPoll = Date.now();
 function pollIfDue() {

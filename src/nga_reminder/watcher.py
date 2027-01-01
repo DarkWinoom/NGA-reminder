@@ -270,8 +270,29 @@ class Watcher:
             fresh = self.store.get_subscription(sub.id) or sub
             return self._poll_subscription_locked(fresh)
 
+    def delete_thread(self, tid: int, ids: set[int], replies: int) -> None:
+        # Wait for in-flight polling to finish writing replies and notifications.
+        with self._fetch_lock:
+            self.store.delete_thread(tid, ids, replies)
+
+    def initialize_batch(self, sub_ids: list[int], first: ThreadPage | None = None) -> int:
+        """Share topic pages across new members, isolating individual fetch failures."""
+        pending = 0
+        with self._round():
+            if first:
+                self._cache_page(first.tid, 1, 0, first)
+            for sub_id in sub_ids:
+                try:
+                    _, _, reason = self.check_subscription(sub_id, initialize_only=True)
+                    if reason:
+                        pending += 1
+                except NgaError as exc:
+                    self.logger.info("新订阅取数失败 (id=%s): %s", sub_id, exc)
+                    pending += 1
+        return pending
+
     def check_subscription(
-        self, sub_id: int, *, initialize_only: bool = False
+        self, sub_id: int, *, initialize_only: bool = False, first: ThreadPage | None = None
     ) -> tuple[int, bool, str]:
         """Check current subscription state and deliver inside the same round."""
         with self._round():
@@ -286,6 +307,8 @@ class Watcher:
                 return 0, False, "订阅时间在将来"
             if not self.client.has_credentials:
                 raise NgaAuthError("尚未配置 NGA Cookie")
+            if first and first.tid == sub.tid:
+                self._cache_page(sub.tid, 1, 0, first)
             posts = self._poll_subscription_locked(sub)
             return len(posts), self.notify_posts(sub, posts), ""
 
@@ -462,7 +485,10 @@ class Watcher:
         except NgaError as exc:
             self._pages[key] = exc
             raise
-        self._pages[key] = data
+        return self._cache_page(tid, page, author_id, data)
+
+    def _cache_page(self, tid: int, page: int, author_id: int, data: ThreadPage) -> ThreadPage:
+        self._pages[(tid, page, author_id)] = data
         self._remember_title(tid, data.title)
         if author_id == 0:
             for floor in data.floors:

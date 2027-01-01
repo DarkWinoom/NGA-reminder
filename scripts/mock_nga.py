@@ -51,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
             thread.append(floor)
             self.send_json(floor, 201)
             return
-        if url.path != "/app_api.php":
+        if url.path not in ("/app_api.php", "/nuke.php"):
             self.send_json({"error": "unknown endpoint"}, 404)
             return
         if self.headers.get("Cookie") != COOKIE:
@@ -60,13 +60,20 @@ class Handler(BaseHTTPRequestHandler):
 
         query = parse_qs(url.query)
         form = {key: int(value[0]) for key, value in parse_qs(raw.decode()).items()}
-        if query.get("__lib") == ["user"]:
-            self.send_json({"code": 0, "data": {"0": {"uid": 10001, "username": "沙盒账号"}}})
+        if query.get("__lib") == ["ucp"]:
+            uid = form["uid"]
+            if uid == 99999999:
+                self.send_json({"error": {"0": "用户不存在"}})
+                return
+            name = "沙盒账号" if uid == 10001 else f"模拟用户 {uid}"
+            self.send_json({"code": 0, "data": {"0": {"uid": uid, "username": name}}})
         else:
             self.send_json(self.thread_page(form))
 
     def thread_page(self, form: dict[str, int]) -> dict:
         tid = form["tid"]
+        if tid == 99999999:
+            return {"code": 14, "msg": "找不到主题"}
         author = form.get("authorid")
         pid = form.get("pid")
         page = form.get("page", 1)

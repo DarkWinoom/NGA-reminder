@@ -1,6 +1,6 @@
 [project]
 name = "nga-reminder"
-version = "0.4.2"
+version = "0.4.3"
 description = "追踪 NGA 指定用户在指定主题内的回贴，并推送桌面通知（只读）"
 readme = "README.md"
 requires-python = ">=3.11"

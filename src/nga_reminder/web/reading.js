@@ -25,10 +25,11 @@ function createReceipts() {
     )
       return;
     const surface = inDrawer ? drawer : feed;
-    if (!surface.clientHeight) return;
+    if (!surface.clientHeight || getComputedStyle(surface).visibility === "hidden") return;
     const bounds = surface.getBoundingClientRect();
     const byThread = new Map();
     for (const node of surface.querySelectorAll("[data-unread]")) {
+      if (!inDrawer && !conversations.active && !inbox.autoRead(Number(node.dataset.pid))) continue;
       const r = node.getBoundingClientRect();
       if (
         !r.height ||
@@ -78,8 +79,8 @@ function readingMenu(x, y, entries) {
       menu.append(el("hr"));
       continue;
     }
-    const [text, path, run, disabled] = entry;
-    const b = el("button", "", text);
+    const [text, path, run, disabled, style] = entry;
+    const b = el("button", style, text);
     b.prepend(icon(path));
     b.disabled = !!disabled;
     b.onclick = async () => {

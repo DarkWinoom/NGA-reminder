@@ -106,12 +106,14 @@ function createConversations() {
   // The active thread already receives notifications through loadFeedHead.
   // Use the sidebar snapshot for other threads, without polling each one.
   function notifyOthers(subs) {
-    if (!browserNotifyReady() || !loaded) return;
+    if (!browserNotifyReady() || (active && !loaded)) return;
     const previous = new Map(state.subs.map((s) => [s.id, s]));
     const updates = subs.filter((s) => {
       const old = previous.get(s.id);
       return (
-        (s.tid !== loaded || (filter && filter.id !== s.id)) &&
+        (active
+          ? s.tid !== loaded || (filter && filter.id !== s.id)
+          : inbox.filtered() || (state.activeSubId !== null && s.id !== state.activeSubId)) &&
         old &&
         s.pid &&
         s.pid !== old.pid &&
@@ -163,14 +165,65 @@ function createConversations() {
     guide.showModal();
   }
 
+  const trail = [];
+  const search = createReplySearch(current, displayedColor, (pid) => visit(pid, true), narrow);
+
+  function resetNavigation() {
+    trail.length = 0;
+    $("return").hidden = true;
+    search.reset();
+  }
+
+  function visit(pid, fromSearch = false) {
+    const top = body.getBoundingClientRect().top;
+    const anchor = [...feed.querySelectorAll("article")].find(
+      (a) => a.getBoundingClientRect().bottom > top,
+    );
+    const previous = fromSearch ? trail.findIndex((entry) => entry.fromSearch) : -1;
+    if (previous >= 0) trail.splice(previous + 1);
+    else if (anchor || fromSearch) {
+      trail.push({
+        fromSearch,
+        pid: anchor ? Number(anchor.dataset.pid) : null,
+        offset: anchor ? anchor.getBoundingClientRect().top - top : 0,
+        filter,
+        restorePoint,
+      });
+    }
+    if (!filter && !state.feedLoading && state.feed.some((n) => n.pid === pid)) {
+      position(pid, undefined, true);
+    } else locate(tid, pid, true, undefined, true);
+  }
+
+  function back() {
+    const point = trail.pop();
+    if (!point) return;
+    if (point.fromSearch) search.back();
+    if (
+      !state.feedLoading &&
+      filter?.id === point.filter?.id &&
+      state.feed.some((n) => n.pid === point.pid)
+    ) {
+      position(point.pid, point.offset, false);
+      return;
+    }
+    filter = current()?.members.find((s) => s.id === point.filter?.id) || null;
+    restorePoint = filter ? point.restorePoint : null;
+    if (point.pid) target = { tid, pid: point.pid, offset: point.offset, highlight: false };
+    load("open");
+  }
+
   function layout() {
+    $("side-find").hidden = !active;
+    $("match-count").hidden = true;
+    $("find").hidden = !active || !current();
     document.body.classList.toggle("chat-view", active);
     $("subs").hidden = active;
     $("topics").hidden = !active;
-    $("feed-count").hidden = active;
+    inbox.layout(active);
     $("thread-foot").hidden = !active;
     $("thread-back").hidden = !active;
-    document.querySelector(".sidebar-head h2").textContent = active ? "主题会话" : "订阅";
+    document.querySelector(".sidebar-head h2").textContent = active ? "主题会话" : "订阅列表";
     $("mode-chat").setAttribute("aria-pressed", active);
     $("mode-list").setAttribute("aria-pressed", !active);
     if (!active) {
@@ -188,7 +241,8 @@ function createConversations() {
 
   async function setMode(value) {
     if (active === value) return;
-    closeAllMenus();
+    document.querySelector(".reading-menu")?.hidePopover();
+    resetNavigation();
     clearFilter();
     active = value;
     try {
@@ -206,11 +260,13 @@ function createConversations() {
     document.body.classList.toggle("topic-list", active && narrow.matches && !target);
     layout();
     if (active) {
-      subsSignature = null;
-      if (!(await loadSubs())) return;
+      // Both modes now share the same subscription snapshot.
+      if (!subsSignature || (target && !state.subs.some((s) => s.tid === target.tid))) {
+        subsSignature = null;
+        if (!(await loadSubs())) return;
+      } else sidebar();
     } else {
-      renderSubs();
-      paintFeedMeta();
+      return inbox.resume();
     }
     if (value === active) await loadFeedHead(true);
   }
@@ -230,6 +286,7 @@ function createConversations() {
     );
     if (target && groups.has(target.tid)) tid = target.tid;
     if (!current()) {
+      resetNavigation();
       clearFilter();
       tid = sorted[0]?.tid ?? null;
       if (loaded && loaded !== tid) {
@@ -248,7 +305,20 @@ function createConversations() {
     $("subs-empty").hidden = !!tid;
     const nav = $("topics");
     nav.replaceChildren();
+    search.sync();
+    const term = $("topic-query").value.trim().toLowerCase();
+    $("topic-clear").hidden = !$("topic-query").value;
+    $("match-count").hidden = !term;
+    const matches = (value) =>
+      String(value || "")
+        .toLowerCase()
+        .includes(term);
     for (const g of sorted) {
+      const users = term
+        ? g.members.filter((s) => [s.display_name, s.author_name, s.author_uid].some(matches))
+        : [];
+      const topic = [title(g), g.title, g.tid].some(matches);
+      if (!topic && !users.length) continue;
       const latest = g.latest;
       const row = el("button", "topic-row");
       row.setAttribute("aria-pressed", g.tid === tid);
@@ -258,6 +328,15 @@ function createConversations() {
         ? latest.display_name + "：" + (latest.preview || "[引用]")
         : "暂无回复";
       info.append(el("b", "", title(g)), el("span", "", preview));
+      if (term) {
+        highlightText(info.firstChild, title(g), term);
+        const detail = users.length
+          ? users.map((s) => s.display_name + " · UID " + s.author_uid).join("、")
+          : matches(g.tid)
+            ? "TID " + g.tid
+            : g.title || preview;
+        highlightText(info.lastChild, detail, term);
+      }
       const d = new Date(latest.ts * 1000);
       const time = el(
         "time",
@@ -285,6 +364,7 @@ function createConversations() {
       row.append(info, time);
       row.title = title(g);
       row.onclick = () => {
+        resetNavigation();
         const returning = document.body.classList.contains("topic-list");
         if (returning && g.tid === tid) {
           divider = firstUnread()?.unread_pid;
@@ -305,6 +385,9 @@ function createConversations() {
       wrap.append(row, more);
       nav.append(wrap);
     }
+    $("match-count").textContent = nav.childElementCount
+      ? "找到 " + nav.childElementCount + " 个主题"
+      : "未找到匹配的主题或用户";
     header();
   }
 
@@ -318,7 +401,8 @@ function createConversations() {
     $("feed-empty").hidden = !!state.feed.length || state.feedLoading;
     $("earlier").hidden = !state.feedHasMore || !state.feed.length;
     $("earlier").disabled = state.feedLoading;
-    for (const id of ["thread-users", "thread-settings", "thread-link"]) $(id).hidden = !group;
+    for (const id of ["find", "thread-users", "thread-settings", "thread-link"])
+      $(id).hidden = !group;
     controls();
     if (!group) return;
     const owner = group.members.find((s) => s.id === group.owner_id);
@@ -335,6 +419,8 @@ function createConversations() {
 
   function controls() {
     if (!active || panel.open) return;
+    $("return").hidden = !trail.length;
+    $("return").textContent = trail.at(-1)?.fromSearch ? "↩ 返回搜索结果" : "↩ 返回上次阅读";
     const first = firstUnread();
     const node = first && feed.querySelector('[data-pid="' + first.unread_pid + '"]');
     up.hidden =
@@ -362,6 +448,7 @@ function createConversations() {
   }
 
   function goLatest() {
+    trail.length = 0;
     if (newer || state.feedLoading) return load("open");
     pinned = true;
     pending = 0;
@@ -370,7 +457,11 @@ function createConversations() {
     scheduleRead();
   }
 
+  let highlightTimer;
   function position(pid, offset, highlight) {
+    clearTimeout(highlightTimer);
+    feed.querySelector(".located")?.classList.remove("located");
+    feed.querySelector(".located-label")?.remove();
     const node = feed.querySelector('[data-pid="' + pid + '"]');
     if (!node) return;
     const line = node.previousElementSibling;
@@ -385,7 +476,7 @@ function createConversations() {
       node.classList.add("located");
       const label = el("span", "located-label", "已定位到此回复");
       node.querySelector(".chat-main").append(label);
-      setTimeout(() => {
+      highlightTimer = setTimeout(() => {
         node.classList.remove("located");
         label.remove();
       }, 3000);
@@ -394,8 +485,9 @@ function createConversations() {
     scheduleRead();
   }
 
-  async function locate(thread, pid, highlight = true, offset) {
+  async function locate(thread, pid, highlight = true, offset, internal = false) {
     if (!thread || !pid) return;
+    if (!internal) resetNavigation();
     if ($("drawer").open) closeDrawer();
     if (panel.open) {
       panel.addEventListener("close", () => locate(thread, pid, highlight, offset), { once: true });
@@ -497,7 +589,7 @@ function createConversations() {
         latestIds = new Set(page.map((n) => n.pid));
         if (arrived.length) {
           maybeBrowserNotify(arrived);
-          bottom = pinned && !newer;
+          bottom = pinned && !newer && !trail.length;
           if (!bottom) {
             pending += arrived.length;
             newer = true;
@@ -528,6 +620,26 @@ function createConversations() {
     }
   }
 
+  const actions = createTopicActions({
+    art,
+    title,
+    displayedColor,
+    group: (id) => groups.get(id),
+    view(id) {
+      if (!active || !groups.has(id)) return;
+      resetNavigation();
+      clearFilter();
+      $("topic-query").value = "";
+      document.body.classList.remove("topic-list");
+      tid = id;
+      sidebar();
+      load("open");
+    },
+    removed(id) {
+      if (active && loaded === id) load("open");
+    },
+  });
+
   function topicMenu(g, x, y) {
     readingMenu(x, y, [
       [
@@ -542,6 +654,7 @@ function createConversations() {
         },
       ],
       ["标为已读", "m3 12 5 5 12-12M13 17l8-8", () => markAll(g.tid), !unread(g)],
+      ...actions.entries(g),
     ]);
   }
 
@@ -623,6 +736,7 @@ function createConversations() {
           "M16 8a4 4 0 1 0-8 0 4 4 0 0 0 8 0M4 21a8 8 0 1 1 16 0",
           () => {
             if (filter) return restoreFilter();
+            trail.length = 0;
             restorePoint = {
               pid: n.pid,
               offset:
@@ -705,7 +819,7 @@ function createConversations() {
       if (busy) return;
       busy = true;
       box.setAttribute("aria-busy", "true");
-      if (added) status("正在添加订阅…");
+      if (added) status(state.configured ? "正在核验主题和用户…" : "正在添加订阅…");
       try {
         const result = await request();
         const refreshed = await loadSubs();
@@ -725,7 +839,7 @@ function createConversations() {
         }
         status();
         if (update) {
-          update();
+          update(result);
           return;
         }
         editId = null;
@@ -812,6 +926,16 @@ function createConversations() {
       return card;
     }
 
+    function leastUsed(extra = []) {
+      const used = new Map(palette.map(([hex]) => [hex, 0]));
+      for (const person of members()) {
+        const hex = displayedColor(person);
+        if (used.has(hex)) used.set(hex, used.get(hex) + 1);
+      }
+      for (const { color } of extra) used.set(color, used.get(color) + 1);
+      return [...used].sort((a, b) => a[1] - b[1])[0][0];
+    }
+
     function addUser() {
       const form = el("form", "add-user");
       const uid = input("用户 ID", "输入 NGA 用户 ID", draftUid);
@@ -822,14 +946,6 @@ function createConversations() {
       submit.type = "submit";
       const hint = el("div", "hint", "新用户自动使用本帖中较少使用的颜色");
       const sample = el("i");
-      function leastUsed() {
-        const used = new Map(palette.map(([hex]) => [hex, 0]));
-        for (const person of members()) {
-          const hex = displayedColor(person);
-          if (used.has(hex)) used.set(hex, used.get(hex) + 1);
-        }
-        return [...used].sort((a, b) => a[1] - b[1])[0][0];
-      }
       sample.style.backgroundColor = leastUsed();
       hint.prepend(sample);
       form.append(uid, submit);
@@ -956,9 +1072,109 @@ function createConversations() {
       }
     }
 
+    let draftBatch = "";
+    function memberTabs(batch) {
+      const tabs = el("div");
+      tabs.id = "switch";
+      tabs.append(
+        button("已订阅用户", () => people(), batch ? "" : "on"),
+        button("批量添加", () => batchForm(), batch ? "on" : ""),
+      );
+      box.replaceChildren(el("div", "context", title(group)), tabs);
+      status();
+    }
+
+    function batchForm() {
+      if (busy) return;
+      memberTabs(true);
+      const area = el("div", "batch-add"),
+        field = el("textarea", "v-input");
+      field.placeholder = "粘贴数字 UID 或 NGA 用户主页链接，用空格、逗号或换行分隔";
+      field.setAttribute("aria-label", "批量用户 ID");
+      field.rows = 4;
+      field.value = draftBatch;
+      const summary = el("div", "summary"),
+        list = el("div", "outcome"),
+        footer = el("div", "manager-bottom");
+      const submit = button("添加", null, "primary");
+      footer.append(el("small", "", "自动分配头像颜色，每次最多新增 50 人"), submit);
+      area.append(field, summary, list, footer, feedback);
+      box.append(area);
+      function preview() {
+        draftBatch = field.value;
+        status();
+        const tokens = draftBatch.split(/[\s,，;；、]+/).filter(Boolean);
+        const known = new Set(members().map((s) => s.author_uid)),
+          seen = new Set(),
+          additions = [];
+        let invalid = 0,
+          skipped = 0;
+        list.replaceChildren();
+        for (const token of tokens) {
+          const uid = parseMemberId(token);
+          let label = "可添加",
+            kind = "ok";
+          if (!uid) {
+            invalid++;
+            label = "格式有误";
+            kind = "warn";
+          } else if (known.has(uid) || seen.has(uid)) {
+            skipped++;
+            label = known.has(uid) ? "已订阅" : "输入重复";
+            kind = "neutral";
+          } else {
+            seen.add(uid);
+            if (additions.length < 50) additions.push({ uid, color: leastUsed(additions) });
+          }
+          if (list.childElementCount >= 200) continue;
+          const row = el("div", "id-row");
+          row.append(
+            el("span", "", uid ? "UID " + uid : token),
+            el("span", "state " + kind, label),
+          );
+          list.append(row);
+        }
+        if (tokens.length > 200) list.append(el("small", "", "仅预览前 200 项"));
+        summary.replaceChildren(
+          el("b", "", "可添加 " + seen.size + " 人"),
+          el("small", "", "跳过 " + skipped + " 项 · 格式有误 " + invalid + " 项"),
+        );
+        submit.textContent = seen.size > 50 ? "请分批添加" : "添加 " + seen.size + " 人";
+        submit.disabled = !seen.size || seen.size > 50;
+        submit.onclick = () => {
+          if (busy) return;
+          field.disabled = true;
+          submit.disabled = true;
+          status(state.configured ? "正在核验用户并同步回复…" : "正在添加订阅…");
+          commit(() => post(threadPath + "/members", { members: additions }), {
+            reload: true,
+            update: (result) => {
+              draftBatch = "";
+              editId = null;
+              people();
+              status(
+                "已添加 " +
+                  result.added +
+                  " 人" +
+                  (result.skipped ? "，跳过 " + result.skipped + " 人" : "") +
+                  (result.pending ? "，其中 " + result.pending + " 人待同步回复" : "") +
+                  offlineNotice(),
+              );
+            },
+          }).finally(() => {
+            field.disabled = false;
+            submit.disabled = false;
+          });
+        };
+      }
+      field.oninput = preview;
+      preview();
+      field.focus();
+    }
+
     function people() {
       const pos = box.querySelector(".people-list")?.scrollTop || 0;
-      box.replaceChildren(el("div", "context", title(group)));
+      memberTabs(false);
       addUser();
       const heading = el("div", "members-title");
       heading.append(
@@ -1086,11 +1302,23 @@ function createConversations() {
     const bubble = el("div", "bubble");
     bindMessageMenu(bubble, n);
     appendContent(bubble, n.content || "");
-    if (n.quote_text) bubble.prepend(el("blockquote", "", n.quote_text));
+    if (n.quote_text) {
+      const quote = el("blockquote", "", n.quote_text);
+      if (n.quote_pid) {
+        const link = el("button", "quote-link");
+        link.title = "定位到引用的回复";
+        quote.prepend(icon("M10 5l-6 6 6 6M4 11h10q6 0 6 7v2", "svg"));
+        link.append(quote);
+        link.onclick = () => visit(n.quote_pid);
+        bubble.prepend(link);
+      } else bubble.prepend(quote);
+    }
     const main = el("div", "chat-main");
     main.append(meta, bubble);
     const edit = el("button", "avatar", Array.from(name.trim())[0] || "?");
-    edit.style.backgroundColor = sub ? displayedColor(sub) : colors[n.subscription_id % colors.length];
+    edit.style.backgroundColor = sub
+      ? displayedColor(sub)
+      : colors[n.subscription_id % colors.length];
     edit.title = "编辑订阅 · " + name;
     edit.setAttribute("aria-label", edit.title);
     edit.setAttribute("aria-haspopup", "dialog");
@@ -1119,6 +1347,7 @@ function createConversations() {
         n.floor_no,
         n.content,
         n.quote_text,
+        n.quote_pid,
         n.alias,
         n.author_name,
         n.color,
@@ -1170,6 +1399,7 @@ function createConversations() {
         n.url,
         n.content,
         n.quote_text,
+        n.quote_pid,
         sub?.display_name,
         sub?.color,
         current().owner_id,
@@ -1247,7 +1477,17 @@ function createConversations() {
       .querySelectorAll("[data-user]")
       .forEach((n) => n.prepend(avatar("松青远"[n.dataset.user], colors[n.dataset.user])));
     $("thread-back").append(icon("M15 5l-7 7 7 7"));
-    $("thread-back").onclick = () => document.body.classList.add("topic-list");
+    $("thread-back").onclick = () => {
+      resetNavigation();
+      document.body.classList.add("topic-list");
+    };
+    $("return").onclick = back;
+    $("topic-query").oninput = sidebar;
+    $("topic-clear").onclick = () => {
+      $("topic-query").value = "";
+      sidebar();
+      $("topic-query").focus();
+    };
     $("thread-settings").onclick = () => settings("topic");
     $("thread-users").onclick = () => settings("people");
     $("earlier").onclick = () => load("older");
@@ -1285,12 +1525,21 @@ function createConversations() {
 
   return {
     init,
+    resetNavigation,
     art,
     displayedColor,
     get threadId() {
       return tid;
     },
     locate,
+    async openThread(thread) {
+      tid = thread;
+      await setMode(true);
+      if (active && tid === thread) {
+        document.body.classList.remove("topic-list");
+        goLatest();
+      }
+    },
     sidebar,
     notifyOthers,
     canSkipRefresh() {

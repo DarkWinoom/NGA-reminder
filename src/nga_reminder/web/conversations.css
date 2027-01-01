@@ -397,13 +397,13 @@ dialog:where(:not(.drawer-root)) :is(h2, h3, p) {
   margin: 0;
 }
 dialog:where(:not(.drawer-root)) button.primary,
-.chat-view .sidebar-foot button,
+:is(.chat-view, .list-view) .sidebar-foot button,
 #jump-new {
   background: var(--me);
   color: white;
 }
 dialog:where(:not(.drawer-root)) button.primary:hover,
-.chat-view .sidebar-foot button:hover {
+:is(.chat-view, .list-view) .sidebar-foot button:hover {
   filter: brightness(1.1);
 }
 dialog:where(:not(.drawer-root)) .thumb,
@@ -444,12 +444,12 @@ dialog:where(:not(.drawer-root)) .thumb,
 .art-choices button[aria-pressed="true"] {
   box-shadow: 0 0 0 2px var(--ac);
 }
-.chat-view :is(.sidebar, .main-head, #thread-foot) {
+:is(.chat-view, .list-view) :is(.sidebar, .main-head, #thread-foot) {
   background: var(--paper);
   color: var(--ink);
   border-color: var(--line);
 }
-.chat-view .shell {
+:is(.chat-view, .list-view) .shell {
   background: var(--canvas);
 
   display: grid;
@@ -458,13 +458,13 @@ dialog:where(:not(.drawer-root)) .thumb,
   padding: 0;
   gap: 0;
 }
-.chat-view :is(.main, .sidebar) {
+:is(.chat-view, .list-view) :is(.main, .sidebar) {
   border: 0;
   border-radius: 0;
   box-shadow: none;
   backdrop-filter: none;
 }
-.chat-view .sidebar {
+:is(.chat-view, .list-view) .sidebar {
   border-right: 1px solid var(--line);
   flex-direction: column;
   align-items: stretch;
@@ -472,17 +472,17 @@ dialog:where(:not(.drawer-root)) .thumb,
   padding: 0;
   position: relative;
 }
-.chat-view .sidebar-head {
+:is(.chat-view, .list-view) .sidebar-head {
   height: 72px;
   padding: 0 20px;
   flex: none;
 }
-.chat-view .sidebar-head h2 {
+:is(.chat-view, .list-view) .sidebar-head h2 {
   color: var(--ink);
   letter-spacing: 0;
   font-size: 17px;
 }
-.chat-view .sidebar-foot {
+:is(.chat-view, .list-view) .sidebar-foot {
   position: absolute;
   top: 18px;
   right: 16px;
@@ -490,14 +490,14 @@ dialog:where(:not(.drawer-root)) .thumb,
   border: 0;
   background: none;
 }
-.chat-view .side-add {
+:is(.chat-view, .list-view) .side-add {
   width: auto;
   padding: 7px 12px;
   font-size: 13px;
   border-radius: 8px;
   box-shadow: none;
 }
-.chat-view .side-add span {
+:is(.chat-view, .list-view) .side-add span {
   display: block;
 }
 #topics {
@@ -824,14 +824,14 @@ dialog:where(:not(.drawer-root)) .thumb,
 .chat-view .main-head #thread-back {
   flex: none;
 }
-.chat-view .sidebar-empty {
+:is(.chat-view, .list-view) .sidebar-empty {
   color: var(--mut);
 }
-.chat-view .sidebar-foot .side-add {
+:is(.chat-view, .list-view) .sidebar-foot .side-add {
   color: white;
 }
 @media (max-width: 960px) {
-  body:not(.chat-view) .shell {
+  body:not(.chat-view, .list-view) .shell {
     grid-template-rows: auto minmax(0, 1fr);
   }
 }
@@ -880,7 +880,7 @@ body .mode-tabs button {
 .chat-view .main-head-actions {
   gap: 10px;
 }
-.chat-view .main-head :is(#thread-users, #thread-settings) {
+.chat-view .main-head :is(#find, #thread-users, #thread-settings) {
   display: flex;
   gap: 7px;
   align-items: center;
@@ -894,7 +894,7 @@ body .mode-tabs button {
   font-size: 13px;
 }
 
-.chat-view .main-head :is(#thread-users, #thread-settings):hover {
+.chat-view .main-head :is(#find, #thread-users, #thread-settings):hover {
   border-color: var(--ac);
   background: var(--soft);
   color: var(--ac);
@@ -1221,7 +1221,7 @@ dialog#thread-dialog.people {
   }
 }
 @media (max-width: 910px) {
-  .chat-view .main-head :is(#thread-users, #thread-settings) {
+  .chat-view .main-head :is(#find, #thread-users, #thread-settings) {
     padding: 0 7px;
   }
   .main-head-actions strong {
@@ -1276,7 +1276,7 @@ dialog#thread-dialog.people {
     grid-row: 2;
     gap: 7px;
   }
-  .chat-view .main-head :is(#thread-users, #thread-settings) {
+  .chat-view .main-head :is(#find, #thread-users, #thread-settings) {
     height: 30px;
     font-size: 12px;
   }

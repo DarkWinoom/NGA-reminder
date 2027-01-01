@@ -8,6 +8,9 @@
 <link rel="stylesheet" href="/static/vendor/air-datepicker.min.css">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/conversations.css">
+<link rel="stylesheet" href="/static/topic-actions.css">
+<link rel="stylesheet" href="/static/search.css">
+<link rel="stylesheet" href="/static/inbox.css">
 <link rel="stylesheet" href="/static/export.css">
 <script>
   // 主题提前落地，避免刷新瞬间闪一下白。
@@ -123,14 +126,19 @@
       <h2>订阅</h2>
     </div>
 
+    <div id="side-find" class="finder" hidden>
+      <i data-icon="search"></i>
+      <input id="topic-query" autocomplete="off" placeholder="搜索主题、用户或 ID" aria-label="搜索主题、用户或 ID">
+      <button id="topic-clear" data-icon="x" aria-label="清空会话搜索" hidden></button>
+    </div>
+    <div id="match-count" role="status" hidden></div>
     <nav id="topics" aria-label="主题会话" hidden></nav>
-    <nav class="subs" id="subs" aria-label="订阅列表">
-      <div class="sub-item active" id="sub-all" role="button" tabindex="0">
-        <span class="sub-dot all"></span>
-        <span class="sub-label">全部通知</span>
-        <span class="sub-more-slot" aria-hidden="true"></span>
-      </div>
-    </nav>
+    <div class="finder" id="sub-lookup" hidden>
+      <i data-icon="search"></i>
+      <input id="sub-key" placeholder="搜索昵称、主题或 ID" autocomplete="off" aria-label="搜索订阅">
+      <button id="sub-clear" data-icon="x" aria-label="清空订阅搜索" hidden></button>
+    </div>
+    <nav class="subs" id="subs" aria-label="订阅列表"></nav>
 
     <div class="sidebar-empty" id="subs-empty" hidden>
       <p>还没有订阅</p>
@@ -147,6 +155,31 @@
 
   <!-- ---------- 右侧：通知流 ---------- -->
   <main class="main">
+    <div id="inbox-head" hidden>
+      <div class="inbox-title">
+        <button class="list-icon" id="inbox-back" aria-label="返回订阅列表"></button>
+        <div id="inbox-face"></div>
+        <div class="inbox-name"><h1 id="inbox-title"></h1><small id="inbox-detail"></small></div>
+      </div>
+      <div class="inbox-actions">
+        <div class="inbox-tabs">
+          <button id="inbox-all">全部</button>
+          <button id="inbox-unread">未读</button>
+        </div>
+        <button class="list-action" id="inbox-find" title="查找回复" aria-label="查找回复"><i data-icon="search"></i><span>查找</span></button>
+        <button class="list-action" id="inbox-read" title="全部已读" aria-label="全部已读"><span>全部已读</span></button>
+        <button class="list-action" id="inbox-room" title="主题会话" aria-label="主题会话"><span>主题会话</span></button>
+        <button class="list-icon" id="inbox-menu" aria-label="订阅菜单"></button>
+      </div>
+    </div>
+    <div id="inbox-search" hidden>
+      <div class="finder">
+        <i data-icon="search"></i>
+        <input id="inbox-query" maxlength="120" autocomplete="off" placeholder="搜索回复内容或 #楼层号" aria-label="搜索回复">
+        <button id="inbox-close" data-icon="x" aria-label="关闭查找"></button>
+      </div>
+      <span id="inbox-count" role="status"></span>
+    </div>
     <header class="main-head">
       <button id="thread-back" aria-label="返回主题列表" hidden></button>
       <div class="main-head-title">
@@ -162,6 +195,9 @@
         <button id="jump-unread" hidden></button>
       </div>
       <div class="main-head-actions">
+        <button id="find" aria-label="查找回复" title="查找回复" aria-controls="rail" aria-expanded="false" hidden>
+          <i data-icon="search"></i><strong>查找</strong>
+        </button>
         <button id="thread-users" aria-haspopup="dialog" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 20a7 6 0 0 1 14 0M17 4q6 4 0 8m2 2q3 2 3 6"/>
@@ -172,7 +208,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6m6 4v6"/></svg>
           <strong>主题管理</strong>
         </button>
-        <span class="muted" id="feed-count"></span>
+
       </div>
     </header>
 
@@ -205,7 +241,7 @@
       <button id="earlier" hidden>加载更早的回复</button>
       <div class="feed" id="feed"></div>
 
-      <div class="feed-more" id="feed-more" hidden></div>
+      <button class="feed-more" id="feed-more" hidden></button>
 
       <div class="empty" id="feed-empty" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -215,12 +251,29 @@
         <p class="empty-desc">用户新的回复将会出现在这里</p>
       </div>
     </div>
+    <footer id="inbox-foot" hidden>
+      <span id="inbox-info"></span>
+      <button id="inbox-top">回到最新</button>
+    </footer>
     <footer id="thread-foot" hidden>
+      <button id="inbox-return" hidden>返回订阅列表</button>
       <span id="thread-hint">点击楼层可查看原帖</span>
+      <button id="return" hidden></button>
       <button id="end-filter" hidden>取消筛选 ×</button>
       <button id="jump-new" hidden></button>
     </footer>
   </main>
+  <aside id="rail" hidden>
+  <div class="rail-title"><b>查找回复</b><button class="square" id="closeRail" data-icon="x" aria-label="关闭搜索"></button></div>
+  <div class="query-area">
+  <div class="finder"><i data-icon="search"></i><input id="query" maxlength="120" autocomplete="off" placeholder="输入关键词或 #楼层号" aria-label="查找回复"><button id="clear" aria-label="清空关键词" data-icon="x"></button></div>
+  <div class="tools"><button id="people"></button><button id="dates"></button><button id="owner"><i data-icon="crown"></i>只看题主</button></div>
+  <div class="popover" id="pop" hidden></div>
+  <div class="results-head"><span id="hits" role="status"></span><button id="sort">最新在前 ↓</button></div>
+  </div>
+  <div id="results" aria-label="回复搜索结果"></div>
+  <div id="source"><i data-icon="disk"></i><span>仅搜索本帖已保存在本机的回复</span></div>
+  </aside>
 </div>
 
 <!-- ========================= 弹窗：账号设置 ========================= -->
@@ -391,6 +444,16 @@
 </div>
 
 <!-- ========================= 弹窗：清除全部数据（二级确认） ========================= -->
+<dialog id="remove-sub" aria-labelledby="remove-title">
+  <form method="dialog">
+    <h2 id="remove-title">删除订阅</h2>
+    <p id="remove-note"></p>
+    <footer>
+      <button type="submit" value="cancel" autofocus>取消</button>
+      <button type="submit" value="remove" class="btn solid btn-danger-solid">确认删除</button>
+    </footer>
+  </form>
+</dialog>
 <div class="modal-root" id="modal-wipe" hidden>
   <div class="scrim" data-close></div>
   <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="wipe-title">
@@ -685,8 +748,18 @@
   <div id="thread-feedback" role="status" hidden></div>
 </dialog>
 <script src="/static/reading.js"></script>
+<script src="/static/search.js"></script>
+<dialog id="actionbox" aria-labelledby="action-heading">
+  <header><span id="symbol"></span><h2 id="action-heading"></h2>
+    <button class="square" aria-label="关闭"></button>
+  </header>
+  <div id="inside"></div>
+  <footer><button id="action-cancel">取消</button><button id="commit" disabled></button></footer>
+</dialog>
+<script src="/static/topic-actions.js"></script>
 <script src="/static/conversations.js"></script>
 <script src="/static/export.js"></script>
+<script src="/static/inbox.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

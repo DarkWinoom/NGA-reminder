@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import Floor, Subscription
+from .nga.bbcode import extract_quotes, to_display_text
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS subscription (
@@ -161,6 +162,22 @@ def _parse_cursor(value: str) -> tuple[str, int]:
     return stamp, pid
 
 
+def _reply_filter(query: str, args: list[Any]) -> str:
+    """Share the same literal search and exact floor syntax in both views."""
+    query = query.strip()
+    if query.startswith("#") and query[1:].isdecimal():
+        args.append(min(int(query[1:]), 2**63 - 1))
+        return " AND p.floor_no=? AND p.floor_no>0"
+    if query:
+        args.append(query.lower())
+        return " AND matches_reply(p.content,p.quote_text,?)"
+    return ""
+
+
+class ThreadChanged(Exception):
+    """The confirmed thread no longer matches the current subscriptions."""
+
+
 class DuplicateSubscription(Exception):
     """A create-only request conflicts with an existing thread/user pair."""
 
@@ -182,6 +199,11 @@ class Store:
     def _new_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.path), timeout=15.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        conn.create_function(
+            "matches_reply", 3,
+            lambda body, ref, term: term in ref.lower() or term in to_display_text(body).lower(),
+            deterministic=True,
+        )
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
@@ -331,6 +353,76 @@ class Store:
             "SELECT * FROM subscription WHERE tid = ? AND author_uid = ?", (tid, author_uid)
         ).fetchone()
         return self._row_to_subscription(row)
+
+    @staticmethod
+    def _thread_ids(conn: sqlite3.Connection, tid: int) -> set[int]:
+        return {r[0] for r in conn.execute("SELECT id FROM subscription WHERE tid=?", (tid,))}
+
+    def thread_uids(self, tid: int) -> set[int]:
+        rows = self._connect().execute("SELECT author_uid FROM subscription WHERE tid=?", (tid,))
+        return {row[0] for row in rows}
+
+    def copy_thread(
+        self, tid: int, target: int, colors: dict[int, str], existing: set[int],
+        title: str = "",
+    ) -> list[int]:
+        conn = self._connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if (not colors or tid == target or self._thread_ids(conn, tid) != colors.keys()
+                    or self._thread_ids(conn, target) != existing):
+                raise ThreadChanged
+            created = []
+            now = _now()
+            for row in conn.execute("SELECT * FROM subscription WHERE tid=? ORDER BY id", (tid,)):
+                cur = conn.execute(
+                    """INSERT INTO subscription
+                       (tid,author_uid,author_name,alias,color,created_at,title)
+                       VALUES (?,?,?,?,?,?,?) ON CONFLICT(tid,author_uid) DO NOTHING""",
+                    (target, row["author_uid"], row["author_name"], row["alias"],
+                     row["color"] or colors[row["id"]], now, title),
+                )
+                if cur.rowcount:
+                    created.append(cur.lastrowid)
+            if created:
+                # Match by UID, including an owner already subscribed in the target.
+                conn.execute(
+                    """INSERT INTO thread_view(tid, owner_id, artwork)
+                       SELECT dest.tid, dest.id, dest.tid % 5
+                       FROM thread_view v
+                       JOIN subscription src ON src.id=v.owner_id AND src.tid=v.tid
+                       JOIN subscription dest ON dest.author_uid=src.author_uid
+                       WHERE v.tid=? AND dest.tid=?
+                       ON CONFLICT(tid) DO UPDATE SET owner_id=excluded.owner_id
+                       WHERE thread_view.owner_id IS NULL""",
+                    (tid, target),
+                )
+            return created
+
+    @staticmethod
+    def _thread_count(conn: sqlite3.Connection, tid: int) -> int:
+        return conn.execute(
+            """SELECT COUNT(*) FROM seen_post p JOIN subscription s
+               ON s.id=p.subscription_id WHERE s.tid=?""", (tid,),
+        ).fetchone()[0]
+
+    def thread_reply_count(self, tid: int) -> int:
+        return self._thread_count(self._connect(), tid)
+
+    def delete_thread(self, tid: int, ids: set[int], replies: int) -> None:
+        conn = self._connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if (not ids or self._thread_ids(conn, tid) != ids
+                    or self._thread_count(conn, tid) != replies):
+                raise ThreadChanged
+            for table in ("seen_post", "notification_log"):
+                conn.execute(
+                    f"DELETE FROM {table} WHERE subscription_id IN "
+                    "(SELECT id FROM subscription WHERE tid=?)", (tid,),
+                )
+            conn.execute("DELETE FROM thread_view WHERE tid=?", (tid,))
+            conn.execute("DELETE FROM subscription WHERE tid=?", (tid,))
 
     def delete_subscription(self, sub_id: int) -> bool:
         conn = self._connect()
@@ -563,23 +655,35 @@ class Store:
             row = conn.execute("SELECT 1 FROM thread_view WHERE tid=?", (tid,)).fetchone()
             return row is not None
 
-    def mark_thread(self, tid: int, undo: str = "") -> tuple[int, str]:
+    def mark_thread(self, tid: int | None, undo: str = "") -> tuple[int, str]:
         # Undo matches exactly this write, never earlier receipts or later arrivals.
         stamp = _now()
         conn = self._connect()
         with conn:
             cur = conn.execute(
                 """UPDATE seen_post SET read_at=?
-                   WHERE subscription_id IN (SELECT id FROM subscription WHERE tid=?)
+                   WHERE (? IS NULL OR subscription_id IN (SELECT id FROM subscription WHERE tid=?))
                      AND notified=1 AND collected=1 AND ts >= ? AND read_at IS ?""",
                 (
                     None if undo else stamp,
+                    tid,
                     tid,
                     _since_epoch(self.get_view_since()) or 0,
                     undo or None,
                 ),
             )
         return cur.rowcount, stamp
+
+    def mark_unread(self, sub_id: int, pid: int) -> int:
+        conn = self._connect()
+        with conn:
+            cur = conn.execute(
+                """UPDATE seen_post SET read_at=NULL
+                   WHERE subscription_id=? AND pid=? AND ts>=?
+                     AND notified=1 AND collected=1 AND read_at IS NOT NULL""",
+                (sub_id, pid, _since_epoch(self.get_view_since()) or 0),
+            )
+        return cur.rowcount
 
     def read_visible(self, tid: int, pids: list[int]) -> int:
         conn = self._connect()
@@ -593,21 +697,102 @@ class Store:
             )
         return cur.rowcount
 
-    def around_post(self, tid: int, pid: int, radius: int = 15) -> list[dict]:
+    def attach_quote_targets(self, tid: int, items: list[dict]) -> None:
+        """Only link unambiguous quotes to replies visible in the same conversation."""
+        candidates = {}
+        for item in items:
+            if not item["quote_text"]:
+                continue
+            quotes = extract_quotes(item["content"])
+            pid = quotes[0].pid if len(quotes) == 1 else None
+            if pid and 0 < pid < 2**63 - 1 and pid != item["pid"]:
+                candidates[item["pid"]] = pid
+        if not candidates:
+            return
+        ids = set(candidates.values())
+        rows = self._connect().execute(
+            f"""SELECT p.pid FROM seen_post p JOIN subscription s ON s.id=p.subscription_id
+                WHERE s.tid=? AND p.notified=1 AND p.collected=1 AND p.ts>=?
+                AND p.pid IN ({",".join("?" for _ in ids)})""",
+            (tid, _since_epoch(self.get_view_since()) or 0, *ids),
+        )
+        visible = {row["pid"] for row in rows}
+        for item in items:
+            target = candidates.get(item["pid"])
+            if target in visible:
+                item["quote_pid"] = target
+
+    def search_replies(
+        self,
+        tid: int,
+        *,
+        query: str,
+        members: list[int],
+        start: int,
+        end: int | None,
+        ascending: bool,
+        cursor: tuple[int, int] | None,
+        limit: int,
+    ) -> dict:
+        """Search only the readable thread history, without floor backfill or read receipts."""
+        conn = self._connect()
+        where = """ FROM seen_post p JOIN subscription s ON s.id=p.subscription_id
+                    WHERE s.tid=? AND p.notified=1 AND p.collected=1 AND p.ts>=?"""
+        args: list[Any] = [tid, max(start, _since_epoch(self.get_view_since()) or 0)]
+        if end is not None:
+            where += " AND p.ts < ?"
+            args.append(end)
+        if members:
+            where += f" AND p.subscription_id IN ({','.join('?' for _ in members)})"
+            args.extend(members)
+        where += _reply_filter(query, args)
+        if cursor:
+            op = ">" if ascending else "<"
+            where += f" AND (p.ts,p.pid) {op} (?,?)"
+            args.extend(cursor)
+        direction = "ASC" if ascending else "DESC"
+        count = "" if cursor else ", count(*) OVER() AS total"
+        rows = conn.execute(
+            "SELECT p.pid,p.ts,p.floor_no,p.subscription_id,p.content,p.quote_text"
+            + count
+            + where
+            + f" ORDER BY p.ts {direction},p.pid {direction} LIMIT ?",
+            (*args, limit + 1),
+        ).fetchall()
+        items = []
+        for row in rows[:limit]:
+            item = dict(row)
+            item.pop("total", None)
+            item["content"] = to_display_text(item["content"])
+            items.append(item)
+        return {
+            "items": items,
+            "total": None if cursor else (rows[0]["total"] if rows else 0),
+            "next": [items[-1]["ts"], items[-1]["pid"]] if len(rows) > limit else None,
+        }
+
+    def around_post(
+        self, tid: int, pid: int, radius: int = 15, *, subscription_id: int | None = None
+    ) -> list[dict]:
         row = (
             self._connect()
             .execute(
-                """SELECT ts FROM seen_post p JOIN subscription s ON p.subscription_id=s.id
+                """SELECT ts, p.subscription_id FROM seen_post p
+               JOIN subscription s ON p.subscription_id=s.id
                WHERE s.tid=? AND p.pid=? AND p.notified=1 AND p.collected=1 AND p.ts>=?""",
                 (tid, pid, _since_epoch(self.get_view_since()) or 0),
             )
             .fetchone()
         )
-        if not row:
+        if not row or (subscription_id is not None and row["subscription_id"] != subscription_id):
             return []
         ts = row["ts"]
-        head = self.list_feed(tid=tid, after=f"{ts}|{pid}", limit=radius + 1)
-        tail = self.list_feed(tid=tid, before=f"{ts}|{pid + 1}", limit=radius + 2)
+        head = self.list_feed(
+            tid=tid, subscription_id=subscription_id, after=f"{ts}|{pid}", limit=radius + 1
+        )
+        tail = self.list_feed(
+            tid=tid, subscription_id=subscription_id, before=f"{ts}|{pid + 1}", limit=radius + 2
+        )
         page = head[-radius:] + tail[: radius + 1]
         if page:
             page[0]["has_newer"] = len(head) > radius
@@ -623,6 +808,9 @@ class Store:
         before: str = "",
         subscription_id: int | None = None,
         tid: int | None = None,
+        query: str = "",
+        unread: bool = False,
+        by_post: bool = False,
     ) -> list[dict]:
         """The notification feed: one entry per collected floor.
 
@@ -657,7 +845,10 @@ class Store:
             sql += " AND p.subscription_id = ?"
             args.append(subscription_id)
         # A thread follows posting order even if authors were polled out of order.
-        order = "p.created_at" if tid is None else "p.ts"
+        sql += _reply_filter(query, args)
+        if unread:
+            sql += " AND p.read_at IS NULL"
+        order = "p.ts" if tid is not None or by_post else "p.created_at"
         if tid is not None:
             sql += " AND s.tid = ?"
             args.append(tid)

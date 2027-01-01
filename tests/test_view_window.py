@@ -233,9 +233,10 @@ def test_the_feed_shows_the_posting_time_not_the_collection_time():
     收录时间是「我们什么时候记下这条的」——同一轮里抓回来的一批楼层会被
     写成同一个时刻，用户看到的就是「所有回复都是同一时间发的」。
     """
-    app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
-    assert "timeEl(n.created_at" not in app_js
-    assert "n.ts * 1000" in app_js
+    inbox = (WEB_DIR / "inbox.js").read_text(encoding="utf-8")
+    assert "new Date(n.ts * 1000)" in inbox
+    assert "time.title = fullTime(date)" in inbox
+    assert 'p.set("by_post", "true")' in inbox
 
 
 def test_the_subscription_time_is_saved_once_after_the_drag():

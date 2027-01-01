@@ -19,8 +19,9 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .config import Settings, get_settings
-from .db import POLL_INTERVAL_KEY, DuplicateSubscription, Store
+from .db import POLL_INTERVAL_KEY, DuplicateSubscription, Store, ThreadChanged
 from .export import PREVIEW_ROWS, build_export, preview_export, thread_names
+from .models import ThreadPage
 from .nga.bbcode import to_display_text
 from .nga.client import NgaClient, parse_thread_ref, post_url
 from .nga.errors import (
@@ -123,6 +124,44 @@ class ThreadViewBody(BaseModel):
 
 class VisiblePosts(BaseModel):
     pids: list[Annotated[int, Field(gt=0, lt=2**63)]] = Field(min_length=1, max_length=200)
+
+
+SearchId = Annotated[int, Field(gt=0, lt=2**63)]
+SearchTime = Annotated[int, Field(ge=0, lt=2**63)]
+
+
+AvatarColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+
+
+class NewMember(BaseModel):
+    uid: SearchId
+    color: AvatarColor
+
+
+class ThreadCopy(BaseModel):
+    target: SearchId
+    colors: dict[SearchId, AvatarColor] = Field(min_length=1)
+    existing: set[SearchId]
+
+
+class ThreadDelete(BaseModel):
+    confirmation: str
+    ids: set[SearchId] = Field(min_length=1)
+    replies: int = Field(ge=0)
+
+
+class MemberBatch(BaseModel):
+    members: list[NewMember] = Field(min_length=1, max_length=50)
+
+
+class ReplySearch(BaseModel):
+    query: str = Field(default="", max_length=120)
+    members: list[SearchId] = Field(default_factory=list, max_length=500)
+    start: SearchTime = 0
+    end: SearchTime | None = None
+    ascending: bool = False
+    cursor: tuple[SearchTime, SearchId] | None = None
+    limit: int = Field(default=30, ge=1, le=100)
 
 
 class ExportBody(BaseModel):
@@ -368,8 +407,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def read_thread(tid: int, body: VisiblePosts) -> dict:
         return {"marked": _store().read_visible(tid, body.pids)}
 
+    @app.post("/api/subscriptions/{sub_id}/unread/{pid}")
+    def mark_unread(sub_id: SearchId, pid: SearchId) -> dict:
+        return {"marked": _store().mark_unread(sub_id, pid)}
+
+    @app.post("/api/notifications/read-all")
+    def read_feed(undo: str = "") -> dict:
+        return read_all(None, undo)
+
     @app.post("/api/threads/{tid}/read-all")
-    def read_all(tid: int, undo: str = "") -> dict:
+    def read_all(tid: int | None, undo: str = "") -> dict:
         if undo:
             try:
                 age = datetime.now(UTC) - datetime.fromisoformat(undo)
@@ -414,6 +461,96 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
+    def verify_additions(tid: int, uids: set[int]) -> ThreadPage | None:
+        # Preserve offline creation when no NGA account has been set up.
+        if not uids or not state.client.has_credentials:
+            return None
+        subject = f"主题 {tid}"
+        try:
+            page = state.client.get_thread_page(tid)
+            if page.tid != tid or not (page.title or page.floors or page.author_uid):
+                raise HTTPException(400, f"未找到{subject}，请确认主题 ID 是否正确")
+            # A matching post proves existence. No post does not prove absence.
+            authors = {page.author_uid, *(floor.author_uid for floor in page.floors)}
+            missing = []
+            for uid in sorted(uids - authors):
+                subject = f"用户 UID {uid}"
+                try:
+                    profile = state.client.get_user_profile(uid)
+                except NgaApiError as exc:
+                    if any(word in exc.message for word in ("不存在", "找不到用户", "没有此用户")):
+                        missing.append(uid)
+                        continue
+                    raise
+                if not profile or str(profile.get("uid")) != str(uid):
+                    missing.append(uid)
+            if missing:
+                ids = "、".join(map(str, missing))
+                raise HTTPException(400, f"未找到用户 UID {ids}，请确认用户 ID 是否正确")
+            return page
+        except NgaAuthError as exc:
+            raise HTTPException(401, "无法验证订阅，请检查账号 Cookie 是否有效") from exc
+        except NgaThreadUnavailableError as exc:
+            raise HTTPException(403, f"主题 {tid} 暂时无法访问，请检查阅读权限") from exc
+        except NgaError as exc:
+            if isinstance(exc, NgaApiError) and exc.code == 14:
+                raise HTTPException(400, f"未找到主题 {tid}，请确认主题 ID 是否正确") from exc
+            raise HTTPException(502, f"暂时无法验证{subject}，请稍后重试") from exc
+
+    @app.post("/api/threads/{tid}/copy")
+    def copy_thread(tid: SearchId, body: ThreadCopy, tasks: BackgroundTasks) -> dict:
+        if tid == body.target:
+            raise HTTPException(400, "目标主题不能与原主题相同")
+        new_uids = _store().thread_uids(tid) - _store().thread_uids(body.target)
+        first = verify_additions(body.target, new_uids)
+        try:
+            created = _store().copy_thread(
+                tid, body.target, body.colors, body.existing, first.title if first else ""
+            )
+        except ThreadChanged as exc:
+            raise HTTPException(409, "订阅已变化，请重新打开弹窗确认") from exc
+        if created:
+            tasks.add_task(state.watcher.initialize_batch, created, first)
+        return {"added": len(created), "skipped": len(body.colors) - len(created)}
+
+    @app.get("/api/threads/{tid}/delete-preview")
+    def delete_preview(tid: SearchId) -> dict:
+        return {"replies": _store().thread_reply_count(tid)}
+
+    @app.post("/api/threads/{tid}/delete")
+    def delete_thread(tid: SearchId, body: ThreadDelete) -> dict:
+        if body.confirmation != f"删除{tid}":
+            raise HTTPException(400, "确认文字不匹配")
+        try:
+            state.watcher.delete_thread(tid, body.ids, body.replies)
+        except ThreadChanged as exc:
+            raise HTTPException(409, "订阅或回复已变化，请重新打开弹窗确认") from exc
+        return {"deleted": len(body.ids)}
+
+    @app.post("/api/threads/{tid}/members")
+    def add_members(tid: SearchId, body: MemberBatch) -> dict:
+        new_uids = {m.uid for m in body.members} - _store().thread_uids(tid)
+        first = verify_additions(tid, new_uids)
+        created = []
+        for member in body.members:
+            try:
+                sub = _store().upsert_subscription(
+                    tid,
+                    member.uid,
+                    title=first.title if first else "",
+                    color=member.color,
+                    create_only=True,
+                )
+            except DuplicateSubscription:
+                continue
+            created.append(sub.id)
+        pending = state.watcher.initialize_batch(created, first) if created else 0
+        return {
+            "added": len(created),
+            "skipped": len(body.members) - len(created),
+            "pending": pending,
+        }
+
     @app.post("/api/subscriptions")
     def create_subscription(body: SubscriptionBody) -> dict:
         tid, url_author_uid = (None, None)
@@ -443,10 +580,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
             )
 
+        first = verify_additions(tid, {author_uid} - _store().thread_uids(tid))
         try:
             sub = _store().upsert_subscription(
                 tid,
                 author_uid,
+                title=first.title if first else "",
                 author_name=body.author_name,
                 alias=body.alias,
                 color=body.color,
@@ -456,7 +595,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail="该用户已在本帖订阅") from None
         try:
             count, delivered, reason = state.watcher.check_subscription(
-                sub.id, initialize_only=True
+                sub.id, initialize_only=True, first=first
             )
         except NgaError as exc:
             logger.info("新订阅取数失败 (tid=%s): %s", tid, exc)
@@ -673,6 +812,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             state.floor_backfill_lock.release()
 
+    @app.post("/api/threads/{tid}/search")
+    def search_replies(tid: SearchId, body: ReplySearch) -> dict:
+        return _store().search_replies(tid, **body.model_dump())
+
     @app.get("/api/notifications")
     def list_notifications(
         background: BackgroundTasks,
@@ -681,13 +824,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         before: str = "",
         subscription_id: int | None = None,
         tid: int | None = None,
+        query: Annotated[str, Field(max_length=120)] = "",
+        unread: bool = False,
+        by_post: bool = False,
         around: Annotated[int | None, Field(gt=0, lt=2**63 - 1)] = None,
     ) -> list[dict]:
-        """Page by collection time in list mode, or posting time within a thread."""
+        """The legacy feed defaults to collection time. Both UI views use posting order."""
+        if tid is not None and (query or unread):
+            raise HTTPException(400, "会话内筛选请使用主题搜索")
         if around is not None:
-            if tid is None or before or after or subscription_id is not None:
-                raise HTTPException(400, "定位楼层需要指定主题且不能同时分页或筛选")
-            feed = _store().around_post(tid, around)
+            if tid is None or before or after:
+                raise HTTPException(400, "定位楼层需要指定主题且不能同时分页")
+            feed = _store().around_post(tid, around, subscription_id=subscription_id)
         else:
             feed = _store().list_feed(
                 limit=limit,
@@ -695,16 +843,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 before=before,
                 subscription_id=subscription_id,
                 tid=tid,
+                query=query,
+                unread=unread,
+                by_post=by_post,
             )
+        if tid is not None:
+            _store().attach_quote_targets(tid, feed)
         for item in feed:
             item["content"] = to_display_text(item.get("content") or "")
             item["url"] = post_url(item.get("tid"), item.get("pid"), item.get("floor_page"))
             # 游标由服务端生成：客户端原样带回来，不用自己拼时间戳。
-            stamp = item["ts"] if tid is not None else item["created_at"]
+            stamp = item["ts"] if tid is not None or by_post else item["created_at"]
             item["cursor"] = f"{stamp}|{item['pid']}"
         # 老通知还没有楼号——顺手在后台补一批，用户下一轮刷新就能看到。
         missing = [item for item in feed if not item.get("floor_no")]
-        if missing and state.client.has_credentials:
+        if missing and not query and state.client.has_credentials:
             background.add_task(_backfill_floors, missing)
         return feed
 

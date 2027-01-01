@@ -195,16 +195,13 @@ def test_theme_button_shows_only_one_icon_in_both_places():
 
 
 def test_subscription_counts_line_up_in_one_column():
-    """每行的数量徽标要落在同一条竖线上。
-
-    「全部通知」那行没有「⋯」按钮，所以它的徽标会被顶到更右边——以前一行贴着行尾、
-    一行被「⋯」挤到左边，歪着。现在徽标固定宽度，「全部通知」那行补一个同宽空位。
-    """
-    html = _index_html()
-    assert 'class="sub-more-slot"' in html
-    css = _style_css()
-    assert ".sub-more-slot {" in css
-    assert "width: 30px;" in css  # .sub-badge 的固定宽度
+    """全部通知和单条订阅在未读数右侧预留相同的菜单宽度。"""
+    js = (WEB_DIR / "inbox.js").read_text(encoding="utf-8")
+    css = (WEB_DIR / "inbox.css").read_text(encoding="utf-8")
+    assert 'el("span", "list-icon")' in js
+    assert 'button("list-icon", label, run)' in js
+    assert ".sub-row .list-icon {" in css
+    assert ".sub-unread {" in css
 
 
 def test_guide_step_two_also_takes_name_and_colour():
@@ -300,25 +297,24 @@ def test_calendar_selected_day_rule_outranks_the_vendor_one():
 # ============================================ 第十四轮：界面细修（7 条）
 
 
-def test_all_notifications_row_has_no_count_badge():
-    """「全部通知」不再显示数量——只有每个订阅自己带徽标。"""
-    html = _index_html()
-    assert 'id="all-badge"' not in html
-    app_js = _app_js()
-    assert "all-badge" not in app_js
-    # 「⋯」按钮的同宽空位要留着，各行的「⋯」才对得齐。
-    assert 'class="sub-more-slot"' in html
+def test_subscription_rows_show_unread_and_total():
+    """全部通知显示跨帖未读总数，零未读时隐藏徽标。"""
+    js = (WEB_DIR / "inbox.js").read_text(encoding="utf-8")
+    assert 'open.id = "sub-all"' in js
+    assert "const n = s ? s.unread : total()" in js
+    assert 'if (n) node.append(el("span", "sub-unread"' in js
+    assert 'id="inbox-unread"' in _index_html()
 
 
 def test_subscription_menu_hover_is_visible_for_every_item():
-    """菜单项悬停要看得见——以前只有「删除订阅」有反馈。
-
-    玻璃底上的 ``--glass-3`` 几乎看不见，所以普通项改成染强调色 + 内描边。
-    """
-    css = _style_css()
-    assert ".sub-menu button:hover {" in css
-    assert "color-mix(in srgb, var(--accent) 22%, transparent)" in css
-    assert ".sub-menu button.danger:hover {" in css
+    """订阅和消息菜单共用会话模式的悬停反馈，删除操作单独标色。"""
+    js = (WEB_DIR / "inbox.js").read_text(encoding="utf-8")
+    css = (WEB_DIR / "conversations.css").read_text(encoding="utf-8")
+    assert "readingMenu(" in js
+    assert ".reading-menu button:enabled:hover" in css
+    assert ".reading-menu hr + button:last-child" in (
+        WEB_DIR / "inbox.css"
+    ).read_text(encoding="utf-8")
 
 
 def test_account_dialog_shows_the_full_uid_and_the_new_wording():
@@ -506,8 +502,8 @@ def test_feed_scrolls_and_loads_more():
 
 def test_feed_shows_the_floor_number():
     """卡片上要显示回复所在的楼层（#1234）。"""
-    app_js = _app_js()
-    assert '"msg-floor"' in app_js
-    assert "`#${n.floor_no}`" in app_js
+    inbox = (WEB_DIR / "inbox.js").read_text(encoding="utf-8")
+    assert '"msg-floor"' in inbox
+    assert 'n.floor_no > 0 ? "#" + n.floor_no : "原文"' in inbox
     css = _style_css()
     assert ".msg-floor {" in css
